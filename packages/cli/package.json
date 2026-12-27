@@ -1,0 +1,18 @@
+{
+  "name": "@hypersoyo/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hypersoyo": "./bin/hypersoyo.mjs"
+  },
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --sourcemap --clean --out-dir dist",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hypersoyo/contracts": "workspace:*",
+    "@hypersoyo/core": "workspace:*"
+  }
+}

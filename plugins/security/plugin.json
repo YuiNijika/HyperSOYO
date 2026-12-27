@@ -1,0 +1,13 @@
+{
+  "name": "security",
+  "displayName": "Security",
+  "description": "CORS, security response headers, and fixed-window rate limiting",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "main": "dist/index.js",
+  "type": "system",
+  "enabled": true,
+  "dependencies": {},
+  "children": [],
+  "permissions": ["http.register"]
+}

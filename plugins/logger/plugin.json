@@ -1,0 +1,13 @@
+{
+  "name": "logger",
+  "displayName": "Logger",
+  "description": "Structured plugin loggers with bounded history",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "main": "dist/index.js",
+  "type": "system",
+  "enabled": true,
+  "dependencies": {},
+  "children": [],
+  "permissions": []
+}

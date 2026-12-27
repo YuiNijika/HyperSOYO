@@ -1,0 +1,13 @@
+{
+  "name": "config",
+  "displayName": "Config",
+  "description": "Validated dynamic configuration with secret redaction",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "main": "dist/index.js",
+  "type": "system",
+  "enabled": true,
+  "dependencies": {},
+  "children": [],
+  "permissions": []
+}

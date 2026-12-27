@@ -1,0 +1,25 @@
+{
+  "name": "@hypersoyo/fastify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --sourcemap --clean --out-dir dist",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hypersoyo/contracts": "workspace:*",
+    "@hypersoyo/core": "workspace:*",
+    "@sinclair/typebox": "^0.34.52",
+    "fastify": "^5.12.10"
+  }
+}

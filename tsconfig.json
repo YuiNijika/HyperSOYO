@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "useUnknownInCatchVariables": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "paths": {
+      "@hypersoyo/contracts": ["./packages/contracts/src/index.ts"],
+      "@hypersoyo/core": ["./packages/core/src/index.ts"],
+      "@hypersoyo/sdk": ["./packages/sdk/src/index.ts"],
+      "@hypersoyo/cli": ["./packages/cli/src/index.ts"],
+      "@hypersoyo/fastify": ["./packages/adapters/fastify/src/index.ts"],
+      "@hypersoyo/database-mysql": ["./packages/adapters/database-mysql/src/index.ts"],
+      "@hypersoyo/database-postgres": ["./packages/adapters/database-postgres/src/index.ts"],
+      "@hypersoyo/database-mongodb": ["./packages/adapters/database-mongodb/src/index.ts"],
+      "@hypersoyo/plugin-base": ["./plugins/base/src/index.ts"],
+      "@hypersoyo/plugin-logger": ["./plugins/logger/src/index.ts"],
+      "@hypersoyo/plugin-config": ["./plugins/config/src/index.ts"],
+      "@hypersoyo/plugin-event": ["./plugins/event/src/index.ts"],
+      "@hypersoyo/plugin-manager": ["./plugins/manager/src/index.ts"],
+      "@hypersoyo/plugin-openapi": ["./plugins/openapi/src/index.ts"],
+      "@hypersoyo/plugin-auth": ["./plugins/auth/src/index.ts"],
+      "@hypersoyo/plugin-security": ["./plugins/security/src/index.ts"],
+      "@hypersoyo/plugin-database": ["./plugins/database/src/index.ts"],
+      "@hypersoyo/plugin-telemetry": ["./plugins/telemetry/src/index.ts"]
+    },
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true
+  }
+}

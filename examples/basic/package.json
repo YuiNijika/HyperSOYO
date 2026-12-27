@@ -1,0 +1,19 @@
+{
+  "name": "@hypersoyo/example-basic",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm build:plugin && pnpm build:server",
+    "build:plugin": "tsup plugins/example/src/index.ts --format esm --sourcemap --clean --out-dir plugins/example/dist",
+    "build:server": "tsup src/server.ts --format esm --sourcemap --clean --out-dir dist",
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "pnpm build && tsx src/server.ts",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@hypersoyo/contracts": "workspace:*",
+    "@hypersoyo/core": "workspace:*",
+    "@hypersoyo/fastify": "workspace:*"
+  }
+}

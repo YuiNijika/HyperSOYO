@@ -1,0 +1,14 @@
+{
+  "name": "openapi",
+  "displayName": "OpenAPI",
+  "description": "Dynamic OpenAPI document and self-contained API reference UI",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "main": "dist/index.js",
+  "type": "system",
+  "enabled": true,
+  "dependencies": {},
+  "children": [],
+  "permissions": ["route.register", "route.read"],
+  "routes": { "prefix": "/" }
+}

@@ -1,0 +1,14 @@
+.workbuddy/
+node_modules/
+dist/
+coverage/
+.hypersoyo/
+packages/*/src/**/*.js
+packages/*/src/**/*.js.map
+plugins/*/src/**/*.js
+*.log
+*.private.pem
+.env
+.env.*
+!.env.example
+.DS_Store
