@@ -21,13 +21,36 @@ import { timingSafeEqual } from 'node:crypto';
 
 export default class SystemManagerPlugin implements HyperPlugin {
   private token?: string;
+  private context?: PluginContext;
+  private routesMounted = false;
 
   public async register(context: PluginContext): Promise<void> {
-    const token = context.config['token'];
+    this.context = context;
+    const configuredToken = context.config['token'];
+    if (configuredToken !== undefined) {
+      if (typeof configuredToken !== 'string' || configuredToken.length < 16) {
+        throw new TypeError('System Manager requires config.token with at least 16 characters');
+      }
+      this.token = configuredToken;
+    }
+    if (context.config['registerRoutes'] !== false) {
+      await this.mountHttpRoutes(context);
+    }
+  }
+
+  public isHttpRoutesMounted(): boolean {
+    return this.routesMounted;
+  }
+
+  public async mountHttpRoutes(context: PluginContext | undefined = this.context): Promise<boolean> {
+    if (this.routesMounted) return false;
+    if (context === undefined) throw new Error('System Manager is not registered yet');
+    const token = context.config['token'] ?? this.token;
     if (typeof token !== 'string' || token.length < 16) {
       throw new TypeError('System Manager requires config.token with at least 16 characters');
     }
     this.token = token;
+    this.context = context;
     const plugins = context.services.resolve<PluginManager>('plugin.manager');
     const routeManager = context.services.resolve<RouteManager>('route.manager');
     const requestMetrics = context.services.resolve<RequestMetricsReader>('request.metrics');
@@ -164,14 +187,26 @@ export default class SystemManagerPlugin implements HyperPlugin {
     });
 
     await context.routes.register(routes);
+    this.routesMounted = true;
     loggers.forPlugin('manager').info('System Manager routes registered');
+    return true;
+  }
+
+  public async unmountHttpRoutes(): Promise<boolean> {
+    if (!this.routesMounted || this.context === undefined) return false;
+    await this.context.routes.unregister();
+    this.routesMounted = false;
+    this.context.logger.info('System Manager routes unregistered');
+    return true;
   }
 
   public async onDisable(): Promise<void> {
+    await this.unmountHttpRoutes();
     delete this.token;
   }
 
   public async dispose(): Promise<void> {
+    await this.unmountHttpRoutes();
     delete this.token;
   }
 
