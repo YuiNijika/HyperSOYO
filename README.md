@@ -321,7 +321,7 @@ pnpm cli -- plugin push my-plugin.bundle.json \
 - `POST /system/packages/upload` 必须带 Manager Bearer Token；Manager 当前共 **13 条路由**。
 - 不使用 tar/zip 解压，而是写入受限文件集合：拒绝 `..`、绝对路径、盘符、反斜杠、重复路径、特殊 base64，默认解码总大小不超过 8 MiB、文件数不超过 2000。
 - 临时文件写入 `<store>/uploads/<uuid>/`，安装成功或失败都在 `finally` 清理；随后由版本目录与候选 Generation 流程接管。
-- 签名验证使用服务端 `packageTrustedKeys`，envelope 内 `keyId` 只能索引服务端受信公钥。默认 HTTP bodyLimit 为 16 MiB（`HTTP_BODY_LIMIT` 可调）。
+- 签名验证使用服务端 `packageTrustedKeys`，envelope 内 `keyId` 只能索引服务端受信公钥。默认 HTTP `bodyLimit` 为 16 MiB，可通过 `FastifyAdapter` 选项 `bodyLimit` 调整。
 - JSON base64 有约 33% 体积开销且不压缩，适合构建后的小型插件包，不适合超大资源包。
 
 详见 [Phase 7C 交付记录](docs/development/phase-7c.md)。
@@ -431,7 +431,7 @@ pnpm verify
 pnpm test:coverage
 ```
 
-`pnpm verify` 依次执行 `clean:check`（禁止源码目录残留编译 JS）、零告警 oxlint、严格类型检查、全部包构建和测试；`pnpm bench` 输出普通路由、Worker/Process RPC 路由的吞吐与分位耗时，以及 Worker 崩溃恢复、RPC 超时等混沌场景耗时；`test:coverage` 强制核心/官方插件覆盖率门槛（statements 78%、branches 70%、functions 80%、lines 80%）。当前基线为 **27 个测试文件通过、1 个按环境跳过；130 项通过、3 项跳过**；主进程本地实测覆盖率 lines 86.14%、statements 83.90%、functions 86.54%、branches 74.65%（隔离端子进程代码由真实子进程测试验收，不计入主进程行覆盖率）。基准数值基线记录在 [Phase 7E 交付记录](docs/development/phase-7e.md)。
+`pnpm verify` 依次执行 `clean:check`（禁止源码目录残留编译 JS）、零告警 oxlint、严格类型检查、全部包构建和测试；`pnpm bench` 输出普通路由、Worker/Process RPC 路由的吞吐与分位耗时，以及 Worker 崩溃恢复、RPC 超时等混沌场景耗时；`test:coverage` 强制核心/官方插件覆盖率门槛（statements 78%、branches 70%、functions 80%、lines 80%）。当前基线为 **27 个测试文件通过、1 个按环境跳过；135 项通过、3 项跳过**；主进程本地实测覆盖率 lines 86.60%、statements 84.36%、functions 86.62%、branches 75.36%（隔离端子进程代码由真实子进程测试验收，不计入主进程行覆盖率）。基准数值基线记录在 [Phase 7E 交付记录](docs/development/phase-7e.md)。
 
 ## 包边界
 
@@ -471,7 +471,8 @@ if (token === undefined || token.length < 16) {
 }
 
 const kernel = createCoreKernel({ config: { manager: { token } } });
-const http = new FastifyAdapter(kernel);
+// trustProxy 默认关闭，仅在可信反向代理后按需开启 以让 request.ip 读取 X-Forwarded-For
+const http = new FastifyAdapter(kernel, { trustProxy: false });
 
 await kernel.load(['./plugins']);
 await http.listen({ port: 3000, host: '127.0.0.1' });

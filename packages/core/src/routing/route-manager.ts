@@ -279,6 +279,17 @@ export class DefaultRouteManager implements RouteManager {
           url: route.url,
         });
       }
+      for (const [label, list] of [
+        ['preHandler', route.preHandler],
+        ['middleware', route.middleware],
+      ] as const) {
+        if (list !== undefined && (!Array.isArray(list) || list.some((item) => typeof item !== 'function'))) {
+          throw new RouteRegistrationError(`Route ${label} must be functions: ${route.url}`, {
+            pluginName,
+            url: route.url,
+          });
+        }
+      }
     }
     return Object.freeze([...routes]);
   }

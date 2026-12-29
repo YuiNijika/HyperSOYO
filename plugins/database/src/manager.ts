@@ -128,9 +128,18 @@ function assertReadOnlySql(sql: string): void {
     const char = sql[index]!;
     if (/\s/.test(char)) { index += 1; continue; }
     if (sql.startsWith('--', index)) {
-      const end = sql.indexOf('\n', index + 2);
-      index = end === -1 ? sql.length : end + 1;
+      const next = sql[index + 2];
+      // MySQL only treats "--" as a comment when followed by whitespace or end of input.
+      if (next === undefined || /\s/.test(next) || next === '\0') {
+        const end = sql.indexOf('\n', index + 2);
+        index = end === -1 ? sql.length : end + 1;
+        continue;
+      }
+      index += 1;
       continue;
+    }
+    if (sql.startsWith('/*!', index)) {
+      throw new ServiceAccessError('MySQL executable comments are not allowed in query()');
     }
     if (sql.startsWith('/*', index)) {
       const end = sql.indexOf('*/', index + 2);

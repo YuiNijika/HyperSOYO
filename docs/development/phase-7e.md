@@ -87,7 +87,7 @@ Child Process IPC 使用 `serialization: 'advanced'`，与 Worker 一致支持�
 | Worker / Process `envAllowlist` + `env` 环境隔离 | 通过 |
 | 不适用于隔离类型的沙箱参数校验失败且无路由残留 | 通过 |
 
-全量验证：`pnpm verify` 通过，**27 个测试文件通过、1 个按环境跳过；130 项通过、3 项跳过**。`pnpm test:coverage` 通过门槛：lines 86.14%、statements 83.90%、functions 86.54%、branches 74.65%（隔离端代码由真实 Worker/Child 集成测试验收，不计入主进程覆盖率）。
+全量验证：`pnpm verify` 通过，**27 个测试文件通过、1 个按环境跳过；135 项通过、3 项跳过**（含第 5 节自检回归）。`pnpm test:coverage` 通过门槛：lines 86.60%、statements 84.36%、functions 86.62%、branches 75.36%（隔离端代码由真实 Worker/Child 集成测试验收，不计入主进程覆盖率）。
 
 基准脚本在本地 Windows 11 / Node v22.23.4 的完整运行（`node scripts/benchmark.mjs`）结果如下，仅作回归对比基线：
 
@@ -99,7 +99,22 @@ Child Process IPC 使用 `serialization: 'advanced'`，与 Worker 一致支持�
 
 混沌场景：Worker 进程退出到状态变为 `failed` 约 40.3 ms，`enable()` 恢复到首个 200 响应约 33.2 ms；RPC 挂起在 200 ms 超时配置下返回 500 并进入 `failed` 约 212.4 ms。`--quick` 可用约四分之一请求量快速冒烟。
 
-## 5. 仍不支持与后续
+## 5. 全局自检修复
+
+交付后对框架全部包与官方插件做了一轮代码自检，修复以下问题并补充回归测试：
+
+- `plugins/database` 只读 SQL 守卫：拒绝 MySQL 可执行注释 `/*!...*/`；`--` 仅在后面为空白或输入结束时按行注释处理，与 MySQL 语义一致，避免注释前缀与实际执行差异绕过只读校验。
+- `plugins/security` CORS：`origins` 数组包含 `*` 时同样视为通配来源并回显请求 Origin；`credentials: true` 与字符串或数组通配组合在解析配置阶段直接抛 `TypeError`。
+- `plugins/config` 快照脱敏：递归处理数组内对象，避免嵌套在数组中的密码、令牌明文出现在 `snapshot()`。
+- `plugins/openapi` 与 `plugins/telemetry` Bearer 认证：令牌头改为大小写不敏感的 `Bearer <token>` 精确匹配，拒绝多余空白与多段值。
+- 隔离宿主桥：`host.bridge.invoke` 仅允许调用 `resolveService` 时快照出的宿主服务方法，不再放行 `Object.prototype` 上的继承方法；路由请求在派发前已中断时通过 `aborted` 线字段让隔离端 `signal` 立即处于中止状态。
+- 路由注册：`preHandler` / `middleware` 数组元素非函数时在注册阶段抛 `RouteRegistrationError` 且不提交路由表。
+- `FastifyAdapter` 新增 `trustProxy` 选项透传 Fastify，用于可信反向代理后让 `request.ip` 读取 `X-Forwarded-For`；默认关闭，避免伪造来源头影响限流与审计。
+- `BaseService.installExtension` 与 `extend` 一致校验方法名、保留 `then` 与重复方法拒绝，防止公开内部方法绕过校验覆盖内置响应方法。
+
+验证更新：`pnpm verify` 27 个测试文件通过、1 个按环境跳过；**135 项通过、3 项跳过**；覆盖率为 lines 86.60%、statements 84.36%、functions 86.62%、branches 75.36%。
+
+## 6. 仍不支持与后续
 
 - 隔离端同步 `getPlugin()`、`registerChild()`、SQL 事务回调与 `migrate()` 回调继续显式拒绝。
 - Worker 不支持 `cwd`、`uid`、`gid`；`resourceLimits` 不适用于子进程，配置时直接报错而不是静默忽略。

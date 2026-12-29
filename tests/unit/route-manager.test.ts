@@ -56,6 +56,24 @@ describe('DefaultRouteManager', () => {
     ]);
   });
 
+  it('rejects non-function middleware and preHandler entries at registration time', async () => {
+    const manager = new DefaultRouteManager();
+    const registry = new PluginRouteRegistry(manager, 'user', '/api');
+    await expect(registry.register([{
+      method: 'GET',
+      url: '/bad-pre',
+      handler: () => ({ ok: true }),
+      preHandler: ['not-a-function' as unknown as () => void],
+    }])).rejects.toBeInstanceOf(RouteRegistrationError);
+    await expect(registry.register([{
+      method: 'GET',
+      url: '/bad-middleware',
+      handler: () => ({ ok: true }),
+      middleware: [null as unknown as () => void],
+    }])).rejects.toBeInstanceOf(RouteRegistrationError);
+    expect(manager.list('user')).toEqual([]);
+  });
+
   it('rejects cross-plugin conflicts without changing the committed route table', async () => {
     const manager = new DefaultRouteManager();
     await new PluginRouteRegistry(manager, 'user', '/api').register([route('/users', 'old')]);

@@ -48,6 +48,8 @@ describe('BaseService', () => {
     expect('cached' in base).toBe(false);
     expect(() => base.extend('success', function () { return undefined; })).toThrowError(TypeError);
     expect(() => base.extend('then', function () { return undefined; })).toThrowError(TypeError);
+    expect(() => base.installExtension('bad-name', function () { return undefined; })).toThrowError(TypeError);
+    expect(() => base.installExtension('success', function () { return undefined; })).toThrowError(TypeError);
   });
 });
 

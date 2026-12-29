@@ -204,12 +204,11 @@ export default class OpenApiPlugin implements HyperPlugin {
     const expected = Buffer.from(token);
     return async (request) => {
       const authorization = request.headers['authorization'];
-      const provided = typeof authorization === 'string' && authorization.startsWith('Bearer ')
-        ? authorization.slice(7)
-        : '';
+      const match = typeof authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(authorization) : null;
+      const provided = match?.[1] ?? '';
       const actual = Buffer.from(provided);
       if (
-        provided.length === 0 ||
+        provided === '' ||
         expected.length !== actual.length ||
         !timingSafeEqual(expected, actual)
       ) {

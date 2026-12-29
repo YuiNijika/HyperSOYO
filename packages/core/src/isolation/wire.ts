@@ -39,6 +39,7 @@ export interface WireRequestContext {
   readonly ip: string;
   readonly plugin: string;
   readonly principal?: RequestPrincipal;
+  readonly aborted?: boolean;
 }
 
 export interface WireRouteRequest {
@@ -78,6 +79,7 @@ export function toWireRequest(request: RouteRequest): WireRouteRequest {
       ip: request.context.ip,
       plugin: request.context.plugin,
       ...(request.context.principal !== undefined ? { principal: structuredClone(request.context.principal) } : {}),
+      ...(request.context.signal.aborted ? { aborted: true } : {}),
     },
   };
 }

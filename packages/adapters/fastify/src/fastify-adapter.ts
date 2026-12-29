@@ -3,7 +3,7 @@ import type { HttpFeatureRequest, RouteMiddleware } from '@hypersoyo/contracts';
 import type { FastifyRequest } from 'fastify';
 import type { CoreKernel } from '@hypersoyo/core';
 import Fastify from 'fastify';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { DynamicRouteGateway } from './dynamic-route-gateway.js';
 import { GatewayHttpError } from './errors.js';
 
@@ -13,6 +13,8 @@ export interface FastifyAdapterOptions {
   readonly bodyLimit?: number;
   readonly requestTimeoutMs?: number;
   readonly forceCloseConnections?: boolean | 'idle';
+  /** Trust proxy headers for request.ip and request.protocol; enable only behind a trusted reverse proxy. */
+  readonly trustProxy?: FastifyServerOptions['trustProxy'];
   readonly configure?: (server: FastifyInstance) => void;
 }
 
@@ -33,6 +35,7 @@ export class FastifyAdapter {
       bodyLimit: options.bodyLimit ?? 16 * 1024 * 1024,
       ...(options.requestTimeoutMs !== undefined ? { requestTimeout: options.requestTimeoutMs } : {}),
       forceCloseConnections: options.forceCloseConnections ?? true,
+      ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
     });
     options.configure?.(this.server);
     this.server.addHook('onRequest', async (request, reply) => {

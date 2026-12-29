@@ -76,7 +76,7 @@ export function resolveSecurityOptions(config: Readonly<Record<string, unknown>>
     throw new TypeError('CORS origins must be a string or string array');
   }
   const resolvedOrigins = origins ?? [];
-  if (corsConfig.credentials === true && resolvedOrigins === '*') {
+  if (corsConfig.credentials === true && isWildcardOrigin(resolvedOrigins)) {
     throw new TypeError('CORS credentials cannot be combined with wildcard origin');
   }
   const maxAge = typeof corsConfig.maxAge === 'number' && corsConfig.maxAge >= 0
@@ -115,11 +115,16 @@ function header(request: HttpFeatureRequest, name: string): string | undefined {
   return undefined;
 }
 
+function isWildcardOrigin(configured: string | readonly string[]): boolean {
+  return configured === '*' || (typeof configured !== 'string' && configured.includes('*'));
+}
+
 function allowedOrigin(origin: string, configured: string | readonly string[]): string | undefined {
   if (configured === '*') {
     return '*';
   }
   const candidates = typeof configured === 'string' ? [configured] : configured;
+  if (candidates.includes('*')) return origin;
   return candidates.includes(origin) ? origin : undefined;
 }
 

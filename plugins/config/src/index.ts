@@ -113,9 +113,14 @@ export class ConfigService {
     return Object.fromEntries(
       Object.entries(value).map(([key, nested]) => [
         key,
-        SECRET_KEY.test(key) ? '[redacted]' : this.isRecord(nested) ? this.redact(nested) : nested,
+        SECRET_KEY.test(key) ? '[redacted]' : this.redactValue(nested),
       ]),
     );
+  }
+
+  private redactValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map((item) => this.redactValue(item));
+    return this.isRecord(value) ? this.redact(value) : value;
   }
 }
 

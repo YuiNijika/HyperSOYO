@@ -111,6 +111,9 @@ export class BaseService {
     name: string,
     handler: (this: BaseService, ...args: Args) => Result,
   ): void {
+    if (!METHOD_NAME.test(name) || name === 'then' || Reflect.has(this, name)) {
+      throw new TypeError(`Invalid or duplicate response method: ${name}`);
+    }
     this.customMethods.set(name, (target) => target.installExtension(name, handler));
     Object.defineProperty(this, name, {
       configurable: false,

@@ -298,8 +298,8 @@ export class IsolatedPluginBridge implements HyperPlugin {
         throw new ServiceAccessError(`Service ${serviceName} does not expose callable methods`);
       }
       const candidate = (instance as Record<string, unknown>)[method];
-      if (typeof candidate !== 'function') {
-        throw new ServiceAccessError(`Service ${serviceName} has no method ${method}`);
+      if (typeof candidate !== 'function' || !collectServiceMethods(instance).includes(method)) {
+        throw new ServiceAccessError(`Service ${serviceName} has no exposed method ${method}`);
       }
       return await Reflect.apply(candidate, instance, args as unknown[]);
     });

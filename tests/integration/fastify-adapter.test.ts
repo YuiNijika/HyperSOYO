@@ -57,6 +57,27 @@ describe('FastifyAdapter', () => {
     expect((await adapter.server.inject({ method: 'GET', url: '/api/hello' })).statusCode).toBe(200);
   });
 
+  it('honors trustProxy for request.ip behind a trusted reverse proxy', async () => {
+    await adapter.close();
+    kernel = createCoreKernel({ logger: silentLogger });
+    adapter = new FastifyAdapter(kernel, { trustProxy: true });
+    await kernel.register([
+      routedDefinition('client-ip', {
+        async register(context) {
+          await context.routes.register([
+            { method: 'GET', url: '/ip', handler: (request) => ({ ip: request.context.ip }) },
+          ]);
+        },
+      }),
+    ]);
+    const response = await adapter.server.inject({
+      method: 'GET',
+      url: '/api/ip',
+      headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' },
+    });
+    expect(response.json()).toEqual({ ip: '203.0.113.9' });
+  });
+
   it('validates and converts inputs, then runs middleware in order', async () => {
     const calls: string[] = [];
     await kernel.register([

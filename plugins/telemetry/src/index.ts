@@ -120,11 +120,10 @@ export default class TelemetryPlugin implements HyperPlugin, TelemetryAwarePlugi
     const expected = Buffer.from(token);
     return async (request) => {
       const authorization = request.headers['authorization'];
-      const provided = typeof authorization === 'string' && authorization.startsWith('Bearer ')
-        ? authorization.slice(7)
-        : '';
+      const match = typeof authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(authorization) : null;
+      const provided = match?.[1] ?? '';
       const actual = Buffer.from(provided);
-      if (provided.length === 0 || expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      if (provided === '' || expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Invalid telemetry token');
       }
     };

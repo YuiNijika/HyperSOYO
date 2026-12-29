@@ -4,7 +4,7 @@ import { FastifyAdapter } from '@hypersoyo/fastify';
 import { Type } from '@sinclair/typebox';
 import OpenApiPlugin from '@hypersoyo/plugin-openapi';
 import AuthPlugin, { type AuthService } from '@hypersoyo/plugin-auth';
-import SecurityPlugin from '@hypersoyo/plugin-security';
+import SecurityPlugin, { resolveSecurityOptions } from '@hypersoyo/plugin-security';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefinition, createMetadata, silentLogger } from '../helpers.js';
 
@@ -232,6 +232,31 @@ describe('Security official plugin and HTTP feature hooks', () => {
     expect(limited.json().message).toBe('RATE_LIMITED');
     expect(limited.headers['retry-after']).toBeDefined();
     expect(limited.headers['x-content-type-options']).toBe('nosniff');
+  });
+
+  it('rejects wildcard CORS arrays with credentials and echoes origins for wildcard arrays', async () => {
+    expect(() => resolveSecurityOptions({ cors: { origins: '*', credentials: true } }))
+      .toThrowError(/wildcard/);
+    expect(() => resolveSecurityOptions({ cors: { origins: ['https://app.example.com', '*'], credentials: true } }))
+      .toThrowError(/wildcard/);
+
+    const kernel = await setup({
+      security: { cors: { origins: ['*'] } },
+    });
+    await kernel.register([
+      official('security', new SecurityPlugin(), ['http.register']),
+      routed('ping', [{ method: 'GET', url: '/ping', handler: () => ({ ok: true }) }], {
+        permissions: ['route.register'],
+      }),
+    ]);
+    const response = await adapter!.server.inject({
+      method: 'GET',
+      url: '/api/ping',
+      headers: { origin: 'https://any.example' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBe('https://any.example');
+    expect(response.headers.vary).toBe('Origin');
   });
 
   it('rejects http.register abuse without leaking pre-route handlers', async () => {

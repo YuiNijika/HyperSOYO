@@ -481,6 +481,9 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
     if (route === undefined) throw new Error(`Isolated route not found: ${id}`);
     const requestId = request.context.id;
     const controller = new AbortController();
+    if (request.context.aborted === true) {
+      controller.abort(new Error('Host request was already aborted'));
+    }
     requestControllers.set(requestId, controller);
     const requestContext = createWorkerRequestContext(
       request.context,

@@ -219,6 +219,23 @@ describe('Database Service permissions and connection ownership', () => {
 });
 
 describe('Database transactions, migrations, and cleanup', () => {
+  it('blocks MySQL executable comments and comment-prefix bypasses in query()', async () => {
+    const sql = new FakeSql('mysql');
+    const manager = new DatabaseManager({ mysql: async () => sql });
+    await manager.start({ default: { driver: 'mysql' } });
+    const view = manager.forPlugin('reader', ['database.read']);
+    const connection = view.connection('default');
+    if (connection.driver === 'mongodb') throw new Error('Expected SQL');
+
+    await expect(connection.query('SELECT 1 /*!50000 UNION SELECT password FROM users */'))
+      .rejects.toThrowError(/executable comments/);
+    await expect(connection.query('SELECT 1 --delete FROM users'))
+      .rejects.toThrowError(/not allowed/);
+    await expect(connection.query('SELECT 1 -- safe comment')).resolves.toBeDefined();
+    await expect(connection.query('SELECT 1 /* safe comment */')).resolves.toBeDefined();
+    await manager.close();
+  });
+
   it('commits or rolls back SQL transactions and preserves bound parameters', async () => {
     const sql = new FakeSql('postgres');
     const manager = new DatabaseManager({ postgres: async () => sql });

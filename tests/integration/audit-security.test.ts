@@ -6,6 +6,7 @@ import { createCoreKernel, computePackageHash, type CoreKernel } from '@hypersoy
 import { createHash } from 'node:crypto';
 import { FastifyAdapter } from '@hypersoyo/fastify';
 import BasePlugin from '@hypersoyo/plugin-base';
+import { ConfigService } from '@hypersoyo/plugin-config';
 import LoggerPlugin, { LoggerService } from '@hypersoyo/plugin-logger';
 import SystemManagerPlugin from '@hypersoyo/plugin-manager';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -143,6 +144,16 @@ describe('Self-audit security boundaries', () => {
       code: 'MANIFEST_VALIDATION',
       details: { issues: [{ path: '/main' }] },
     });
+  });
+
+  it('redacts secret keys inside nested config arrays', () => {
+    const service = new ConfigService({
+      connections: [{ apiToken: 'array-secret', host: 'db.internal', nested: { password: 'deep-secret' } }],
+    });
+    const serialized = JSON.stringify(service.snapshot());
+    expect(serialized).not.toContain('array-secret');
+    expect(serialized).not.toContain('deep-secret');
+    expect(serialized).toContain('db.internal');
   });
 
   it('validates HttpError status codes and redacts nested logger secrets', () => {
