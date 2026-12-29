@@ -4,7 +4,12 @@ export {
   createIsolatedPluginDefinition,
   defaultIsolationEntryPath,
 } from './isolation/host-bridge.js';
-export type { IsolatedPluginOptions, IsolationKind } from './isolation/host-bridge.js';
+export type {
+  IsolatedPluginOptions,
+  IsolationDatabaseAccess,
+  IsolationKind,
+  IsolationSandboxOptions,
+} from './isolation/host-bridge.js';
 export type { CoreKernelOptions } from './kernel/core-kernel.js';
 export { DefaultServiceContainer, BoundServiceContainer } from './container/service-container.js';
 export { DefaultDependencyResolver } from './dependency/dependency-resolver.js';

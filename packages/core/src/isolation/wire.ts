@@ -1,4 +1,5 @@
 import type {
+  DatabaseDriverName,
   HttpMethod,
   PluginMetadata,
   RequestContext,
@@ -9,6 +10,17 @@ import type {
   RouteSchema,
 } from '@hypersoyo/contracts';
 import { createRouteResponse, isRouteResponse } from '@hypersoyo/contracts';
+
+export type WireDatabaseAccess = 'read' | 'write';
+
+export interface WireDatabaseConnection {
+  readonly driver: DatabaseDriverName;
+  readonly access: WireDatabaseAccess;
+}
+
+export interface WireDatabaseInfo {
+  readonly connections: Readonly<Record<string, WireDatabaseConnection>>;
+}
 
 export interface WireRoute {
   readonly id: string;
@@ -103,6 +115,7 @@ export function createWorkerRequestContext(
   plugin: string,
   logger: RouteRequest['context']['logger'],
   services: RouteRequest['context']['services'],
+  signal: AbortSignal,
 ): RequestContext {
   const state = new Map<string, unknown>();
   let principal = wire.principal;
@@ -113,7 +126,7 @@ export function createWorkerRequestContext(
     url: wire.url,
     ip: wire.ip,
     plugin,
-    signal: new AbortController().signal,
+    signal,
     logger,
     services,
     get principal() { return principal; },

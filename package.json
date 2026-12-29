@@ -15,6 +15,7 @@
     "lint": "oxlint packages plugins examples tests --deny-warnings",
     "clean:check": "node scripts/check-source-clean.mjs",
     "test:coverage": "vitest run --coverage",
+    "bench": "node scripts/benchmark.mjs",
     "dev": "pnpm build && pnpm --filter @hypersoyo/example-basic exec tsx src/server.ts",
     "start": "pnpm --filter @hypersoyo/example-basic start",
     "cli": "pnpm --filter @hypersoyo/cli build && node packages/cli/bin/hypersoyo.mjs",

@@ -1,4 +1,5 @@
 import type {
+  AsyncService,
   DatabaseService,
   EventBus,
   HttpFeatureRegistry,
@@ -9,6 +10,7 @@ import type {
   PluginDefinition,
   PluginMetadata,
   RouteRegistry,
+  ServiceBridge,
 } from '@hypersoyo/contracts';
 import {
   CapabilityUnavailableError,
@@ -72,6 +74,7 @@ export class PluginContextImpl implements PluginContext {
   private routeRegistry: RouteRegistry | undefined;
   private routeFacade: RouteRegistry | undefined;
   private httpFeatures?: HttpFeatureRegistry;
+  private bridgeFacade: ServiceBridge | undefined;
 
   public constructor(
     metadata: PluginMetadata,
@@ -204,6 +207,27 @@ export class PluginContextImpl implements PluginContext {
       });
     }
     return this.httpFeatures;
+  }
+
+  public get bridge(): ServiceBridge {
+    this.assertActive();
+    if (this.bridgeFacade === undefined) {
+      this.bridgeFacade = {
+        resolveService: async <T = unknown>(name: string): Promise<AsyncService<T>> => {
+          this.assertActive();
+          return this.services.resolve<T>(name) as unknown as AsyncService<T>;
+        },
+        hasService: async (name: string): Promise<boolean> => {
+          this.assertActive();
+          return this.services.has(name);
+        },
+        listServices: async (): Promise<readonly string[]> => {
+          this.assertActive();
+          return this.services.list();
+        },
+      };
+    }
+    return this.bridgeFacade;
   }
 
   public get database(): DatabaseService {

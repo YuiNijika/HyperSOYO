@@ -1,17 +1,41 @@
-import { fork, type ChildProcess } from 'node:child_process';
-import { Worker } from 'node:worker_threads';
+import { fork, type ChildProcess, type ForkOptions } from 'node:child_process';
+import { Worker, type ResourceLimits, type WorkerOptions } from 'node:worker_threads';
 import type { RpcMessage, RpcTransport } from './rpc.js';
+
+export interface TransportSandboxOptions {
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cwd?: string;
+  readonly uid?: number;
+  readonly gid?: number;
+  readonly resourceLimits?: ResourceLimits;
+  readonly maxOldSpaceSizeMb?: number;
+}
 
 function childExecArgv(): string[] {
   return process.execArgv.filter((arg) => !arg.startsWith('--input-type'));
+}
+
+function childEnvironment(env: Readonly<Record<string, string>> | undefined): NodeJS.ProcessEnv {
+  return env !== undefined
+    ? { ...env, HYPERSOYO_CHILD_ISOLATION: '1' }
+    : { ...process.env, HYPERSOYO_CHILD_ISOLATION: '1' };
 }
 
 export class WorkerThreadTransport implements RpcTransport {
   private readonly worker: Worker;
   private closed = false;
 
-  public constructor(entryPath: string) {
-    this.worker = new Worker(entryPath, { execArgv: childExecArgv() });
+  public constructor(entryPath: string, sandbox: TransportSandboxOptions = {}) {
+    const options: WorkerOptions = { execArgv: childExecArgv() };
+    if (sandbox.env !== undefined) options.env = { ...sandbox.env };
+    if (sandbox.resourceLimits !== undefined || sandbox.maxOldSpaceSizeMb !== undefined) {
+      const limits: ResourceLimits = { ...sandbox.resourceLimits };
+      if (sandbox.maxOldSpaceSizeMb !== undefined && limits.maxOldGenerationSizeMb === undefined) {
+        limits.maxOldGenerationSizeMb = sandbox.maxOldSpaceSizeMb;
+      }
+      options.resourceLimits = limits;
+    }
+    this.worker = new Worker(entryPath, options);
   }
 
   public send(message: RpcMessage): void {
@@ -42,12 +66,21 @@ export class ChildProcessTransport implements RpcTransport {
   private readonly child: ChildProcess;
   private closed = false;
 
-  public constructor(entryPath: string) {
-    this.child = fork(entryPath, [], {
-      execArgv: childExecArgv(),
+  public constructor(entryPath: string, sandbox: TransportSandboxOptions = {}) {
+    const execArgv = childExecArgv();
+    if (sandbox.maxOldSpaceSizeMb !== undefined) {
+      execArgv.push(`--max-old-space-size=${sandbox.maxOldSpaceSizeMb}`);
+    }
+    const forkOptions: ForkOptions = {
+      execArgv,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-      env: { ...process.env, HYPERSOYO_CHILD_ISOLATION: '1' },
-    });
+      serialization: 'advanced',
+      env: childEnvironment(sandbox.env),
+    };
+    if (sandbox.cwd !== undefined) forkOptions.cwd = sandbox.cwd;
+    if (sandbox.uid !== undefined) forkOptions.uid = sandbox.uid;
+    if (sandbox.gid !== undefined) forkOptions.gid = sandbox.gid;
+    this.child = fork(entryPath, [], forkOptions);
   }
 
   public send(message: RpcMessage): void {

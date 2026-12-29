@@ -1,19 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import type {
+  AsyncService,
+  DatabaseConnection,
+  DatabaseParameters,
+  DatabaseService,
   EventBus,
   EventEnvelope,
   EventHandler,
   HttpFeatureRegistry,
   HyperPlugin,
+  MigrationRecord,
+  MongoCollection,
+  MongoFilter,
+  MongoUpdate,
   PermissionService,
   PluginContext,
   PluginMetadata,
   RouteDefinition,
   RouteRegistry,
+  ServiceBridge,
   ServiceContainer,
   ServiceFactory,
   ServiceOptions,
+  SqlResult,
 } from '@hypersoyo/contracts';
 import {
   CapabilityUnavailableError,
@@ -24,7 +34,14 @@ import {
   ServiceScope,
 } from '@hypersoyo/contracts';
 import type { RpcEndpoint } from './rpc.js';
-import { createWorkerRequestContext, toWireRoute, toWireResult, type WireRouteRequest } from './wire.js';
+import {
+  createWorkerRequestContext,
+  toWireRoute,
+  toWireResult,
+  type WireDatabaseConnection,
+  type WireDatabaseInfo,
+  type WireRouteRequest,
+} from './wire.js';
 
 interface LocalService {
   readonly scope: ServiceScope;
@@ -83,6 +100,129 @@ class WorkerLocalServices implements ServiceContainer {
     const fn = service?.[method];
     if (typeof fn !== 'function') throw new Error(`Isolated service method is not callable: ${name}.${method}`);
     return structuredClone(await Reflect.apply(fn, service, args));
+  }
+}
+
+class WorkerServiceBridge implements ServiceBridge {
+  public constructor(private readonly rpc: RpcEndpoint) {}
+
+  public async resolveService<T = unknown>(name: string): Promise<AsyncService<T>> {
+    const { methods } = await this.rpc.request<{ methods: string[] }>('host.bridge.resolve', { service: name });
+    const methodSet = new Set(methods.filter((method) => method !== 'then' && method !== 'constructor'));
+    const invoke = async (method: string, args: unknown[]): Promise<unknown> =>
+      await this.rpc.request('host.bridge.invoke', { service: name, method, args });
+    const proxy = new Proxy({}, {
+      get: (_target, property: string | symbol) => {
+        if (typeof property !== 'string' || !methodSet.has(property)) return undefined;
+        return async (...args: unknown[]): Promise<unknown> => await invoke(property, args);
+      },
+      has: (_target, property: string | symbol) => typeof property === 'string' && methodSet.has(property),
+      ownKeys: () => [...methodSet],
+      getOwnPropertyDescriptor: (_target, property: string | symbol) => {
+        if (typeof property !== 'string' || !methodSet.has(property)) return undefined;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: false,
+          value: async (...args: unknown[]): Promise<unknown> => await invoke(property, args),
+        };
+      },
+    });
+    return proxy as AsyncService<T>;
+  }
+
+  public async hasService(name: string): Promise<boolean> {
+    return await this.rpc.request<boolean>('host.bridge.has', { service: name });
+  }
+
+  public async listServices(): Promise<readonly string[]> {
+    return await this.rpc.request<string[]>('host.bridge.list', {});
+  }
+}
+
+class WorkerDatabaseProxy implements DatabaseService {
+  public constructor(
+    private readonly rpc: RpcEndpoint,
+    private readonly connections: Readonly<Record<string, WireDatabaseConnection>>,
+  ) {}
+
+  public connection(name: string): DatabaseConnection {
+    const info = this.connections[name];
+    if (info === undefined) {
+      throw new ServiceAccessError(`Isolated plugin has no database access to connection: ${name}`, {
+        connection: name,
+      });
+    }
+    const call = async (payload: Record<string, unknown>): Promise<unknown> =>
+      await this.rpc.request('host.database.call', { connection: name, ...payload });
+    if (info.driver === 'mongodb') {
+      const mongo = <T extends object = Record<string, unknown>>(collectionName: string): MongoCollection<T> => ({
+        findOne: async (filter: MongoFilter = {}) =>
+          await call({ op: 'mongo.findOne', collection: collectionName, filter }) as T | null,
+        findMany: async (filter: MongoFilter = {}, limit?: number) =>
+          await call({
+            op: 'mongo.findMany',
+            collection: collectionName,
+            filter,
+            ...(limit !== undefined ? { limit } : {}),
+          }) as readonly T[],
+        count: async (filter: MongoFilter = {}) =>
+          await call({ op: 'mongo.count', collection: collectionName, filter }) as number,
+        insertOne: async (document: T) =>
+          await call({ op: 'mongo.insertOne', collection: collectionName, document }) as string,
+        updateOne: async (filter: MongoFilter, update: MongoUpdate) =>
+          await call({ op: 'mongo.updateOne', collection: collectionName, filter, update }) as number,
+        deleteOne: async (filter: MongoFilter) =>
+          await call({ op: 'mongo.deleteOne', collection: collectionName, filter }) as number,
+      });
+      return { driver: 'mongodb', collection: mongo };
+    }
+    const runSql = async <Row extends object = Record<string, unknown>>(
+      op: 'query' | 'execute',
+      sql: string,
+      parameters: DatabaseParameters = [],
+    ): Promise<SqlResult<Row>> =>
+      await call({ op, sql, params: parameters }) as SqlResult<Row>;
+    return {
+      driver: info.driver,
+      query: async <Row extends object = Record<string, unknown>>(sql: string, params: DatabaseParameters = []) =>
+        await runSql<Row>('query', sql, params),
+      execute: async <Row extends object = Record<string, unknown>>(sql: string, params: DatabaseParameters = []) =>
+        await runSql<Row>('execute', sql, params),
+      transaction: async () => {
+        throw new CapabilityUnavailableError(
+          'isolated database.transaction',
+          'host service transactions, because callbacks cannot cross the isolation boundary',
+        );
+      },
+    };
+  }
+
+  public async transaction<T>(): Promise<T> {
+    throw new CapabilityUnavailableError(
+      'isolated database.transaction',
+      'host service transactions, because callbacks cannot cross the isolation boundary',
+    );
+  }
+
+  public async migrate(): Promise<never> {
+    throw new CapabilityUnavailableError(
+      'isolated database.migrate',
+      'host-side migrations, because migration callbacks cannot cross the isolation boundary',
+    );
+  }
+
+  public async migrations(name: string): Promise<readonly MigrationRecord[]> {
+    return await this.rpc.request<readonly MigrationRecord[]>('host.database.call', {
+      op: 'migrations',
+      connection: name,
+    });
+  }
+
+  public async health(): Promise<Readonly<Record<string, boolean>>> {
+    return await this.rpc.request<Readonly<Record<string, boolean>>>('host.database.call', {
+      op: 'health',
+    });
   }
 }
 
@@ -153,20 +293,25 @@ class WorkerProxyContext implements PluginContext {
   public readonly logger: PluginContext['logger'];
   public readonly plugin: PluginMetadata;
   public readonly config: Readonly<Record<string, unknown>>;
+  public readonly bridge: ServiceBridge;
   private readonly disposers: Array<() => void | Promise<void>> = [];
   private disposed = false;
+  private databaseProxy: WorkerDatabaseProxy | undefined;
 
   public constructor(
-    rpc: RpcEndpoint,
+    private readonly rpc: RpcEndpoint,
     metadata: PluginMetadata,
     config: Readonly<Record<string, unknown>>,
     readonly routeMap: Map<string, RouteDefinition>,
     subscriptions: Map<string, SubscriptionEntry>,
     httpHandlers: Map<string, { kind: 'request' | 'send'; handler: (...args: never[]) => unknown }>,
     onRouteChange: () => Promise<void>,
+    pluginMiddleware: import('@hypersoyo/contracts').RouteMiddleware[],
+    private readonly databaseInfo: WireDatabaseInfo = { connections: {} },
   ) {
     this.plugin = structuredClone(metadata);
     this.config = Object.freeze(structuredClone(config));
+    this.bridge = new WorkerServiceBridge(rpc);
     this.permissions = {
       has: (permission) => metadata.permissions.includes(permission),
       require: (permission) => { if (!metadata.permissions.includes(permission)) throw new PermissionDeniedError(metadata.name, permission); },
@@ -204,9 +349,8 @@ class WorkerProxyContext implements PluginContext {
         await onRouteChange();
       },
       use: async (middleware) => {
-        // Plugin-level middleware is represented as wrapper routes only if explicitly composed by the plugin.
-        void middleware;
-        throw new CapabilityUnavailableError('worker context.routes.use', 'compose middleware on route definitions for isolated plugins');
+        this.permissions.require('route.register');
+        pluginMiddleware.push(...middleware);
       },
       list: () => [...routeMap.values()].map((route) => ({
         pluginName: metadata.name, method: route.method, url: route.url,
@@ -229,7 +373,20 @@ class WorkerProxyContext implements PluginContext {
   }
 
   public get database(): PluginContext['database'] {
-    throw new CapabilityUnavailableError('isolated context.database', 'a serializable database RPC adapter');
+    if (
+      !this.plugin.permissions.includes('database.read') &&
+      !this.plugin.permissions.includes('database.write')
+    ) {
+      throw new PermissionDeniedError(this.plugin.name, 'database.read|database.write');
+    }
+    if (Object.keys(this.databaseInfo.connections).length === 0) {
+      throw new CapabilityUnavailableError(
+        'isolated context.database',
+        'IsolatedPluginOptions.database grants at least one connection',
+      );
+    }
+    this.databaseProxy ??= new WorkerDatabaseProxy(this.rpc, this.databaseInfo.connections);
+    return this.databaseProxy;
   }
 
   public async registerChild(): Promise<void> {
@@ -262,14 +419,31 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
   const routeMap = new Map<string, RouteDefinition>();
   const subscriptions = new Map<string, SubscriptionEntry>();
   const httpHandlers = new Map<string, { kind: 'request' | 'send'; handler: (...args: never[]) => unknown }>();
+  const requestControllers = new Map<string, AbortController>();
+  const pluginMiddleware: import('@hypersoyo/contracts').RouteMiddleware[] = [];
 
   const syncRoutes = async (): Promise<void> => {
     const wire = [...routeMap.entries()].map(([id, route]) => toWireRoute(id, route));
     await rpc.request('host.routes.sync', { routes: wire });
   };
 
+  rpc.on('worker.request.abort', (params) => {
+    const requestId = (params as { requestId?: unknown }).requestId;
+    if (typeof requestId !== 'string') return undefined;
+    const controller = requestControllers.get(requestId);
+    if (controller !== undefined && !controller.signal.aborted) {
+      controller.abort(new Error('Host request was aborted'));
+    }
+    return undefined;
+  });
+
   rpc.on('worker.initialize', async (params) => {
-    const options = params as { pluginPath: string; metadata: PluginMetadata; config: Record<string, unknown> };
+    const options = params as {
+      pluginPath: string;
+      metadata: PluginMetadata;
+      config: Record<string, unknown>;
+      database?: WireDatabaseInfo;
+    };
     const url = `${pathToFileURL(options.pluginPath).href}?isolated=${randomUUID()}`;
     const moduleNamespace = (await import(url)) as Record<string, unknown>;
     const exported = moduleNamespace['default'];
@@ -278,7 +452,17 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
       throw new TypeError('Isolated plugin default export must implement HyperPlugin');
     }
     instance = loaded as HyperPlugin;
-    context = new WorkerProxyContext(rpc, options.metadata, options.config, routeMap, subscriptions, httpHandlers, syncRoutes);
+    context = new WorkerProxyContext(
+      rpc,
+      options.metadata,
+      options.config,
+      routeMap,
+      subscriptions,
+      httpHandlers,
+      syncRoutes,
+      pluginMiddleware,
+      options.database ?? { connections: {} },
+    );
     await instance.register(context);
     return { ready: true };
   });
@@ -295,12 +479,21 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
     const { id, request } = params as { id: string; request: WireRouteRequest };
     const route = routeMap.get(id);
     if (route === undefined) throw new Error(`Isolated route not found: ${id}`);
-    const requestContext = createWorkerRequestContext(request.context, context.plugin.name, context.logger, context.services);
+    const requestId = request.context.id;
+    const controller = new AbortController();
+    requestControllers.set(requestId, controller);
+    const requestContext = createWorkerRequestContext(
+      request.context,
+      context.plugin.name,
+      context.logger,
+      context.services,
+      controller.signal,
+    );
     const routeRequest = {
       params: request.params, query: request.query, body: request.body,
       headers: request.headers, context: requestContext,
     };
-    const middleware = route.middleware ?? [];
+    const middleware = [...pluginMiddleware, ...(route.middleware ?? [])];
     let index = -1;
     const run = async (position: number): Promise<unknown> => {
       if (position <= index) throw new Error('Middleware next() called more than once');
@@ -310,7 +503,11 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
       for (const pre of route.preHandler ?? []) await pre(routeRequest);
       return route.handler(routeRequest);
     };
-    return toWireResult(await run(0));
+    try {
+      return toWireResult(await run(0));
+    } finally {
+      if (requestControllers.get(requestId) === controller) requestControllers.delete(requestId);
+    }
   });
 
   rpc.on('worker.event.invoke', async (params) => {
@@ -349,6 +546,10 @@ export function startWorkerRuntime(rpc: RpcEndpoint): void {
   rpc.on('worker.finalize', async (params) => {
     if (finalized) return undefined;
     finalized = true;
+    for (const controller of requestControllers.values()) {
+      if (!controller.signal.aborted) controller.abort(new Error('Isolated plugin is shutting down'));
+    }
+    requestControllers.clear();
     const mode = (params as { mode: 'disable' | 'dispose' }).mode;
     if (mode === 'disable' && instance !== undefined) await instance.onDisable?.();
     if (instance !== undefined) await instance.dispose?.();

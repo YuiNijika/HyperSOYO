@@ -8,7 +8,7 @@ status: phase-7d
 
 ## 1. 边界先行
 
-当前实现 Core Kernel、独立动态路由、进程内 Event Bus、官方基础与安全/OpenAPI/Auth/Database 插件及认证 System Manager API。生产 Generation 热更新、SDK/CLI 和插件进程隔离不在当前实现范围内。
+当前实现 Core Kernel、独立动态路由、进程内 Event Bus、官方基础与安全/OpenAPI/Auth/Database 插件、认证 System Manager API、SDK/CLI、签名包上传与可观测性；插件可通过 Worker Thread 或 Child Process 隔离运行（Phase 7D/7E）。容器级安全沙箱与完整业务生态仍属后续范围。
 
 核心入口为 `packages/core/src/kernel/core-kernel.ts`，公共类型唯一来源为 `packages/contracts/src/index.ts`。
 
@@ -321,8 +321,12 @@ Core 的 `DefaultTelemetry` 不依赖 OTel 包即可累计 HTTP 计数器和路�
 
 ## 18. Phase 7D Worker/Process RPC 隔离
 
-`IsolatedPluginBridge` 在 Worker Thread 或 Child Process 启动 `dist/isolation-entry.js` 并通过双向 RPC 转发生命周期和 Context 能力。宿主路由只是 RPC 包装，业务 handler 与 middleware 在隔离端执行；事件、日志和 HTTP Feature 通过代理回到宿主。Worker exit 或 RPC 超时通过 `reportFailure` 将宿主插件置为 FAILED 并清理路由，其他插件不受影响。跨线程同步服务解析不做伪代理，隔离 Context 的 services 仅解析本地服务。隔离只提供故障边界，不提供 OS 安全沙箱。
+`IsolatedPluginBridge` 在 Worker Thread 或 Child Process 启动 `dist/isolation-entry.js` 并通过双向 RPC 转发生命周期和 Context 能力。宿主路由只是 RPC 包装，业务 handler 与 middleware 在隔离端执行；事件、日志和 HTTP Feature 通过代理回到宿主。Worker exit 或 RPC 超时通过 `reportFailure` 将宿主插件置为 FAILED 并清理路由，其他插件不受影响。
 
-## 19. 后续生产扩展
+## 19. Phase 7E 隔离能力增强与基准
 
-Worker/Process 隔离需独立 RPC 与背压桥接；OpenTelemetry、远程包上传、性能混沌测试和业务身份生态作为后续专项，不在本轮伪报完成。
+隔离端 `context.services` 只解析本地服务，宿主服务通过 `context.bridge.resolveService()` 返回的异步方法代理访问，解析阶段复用宿主服务容器的依赖、内部标记与权限校验。`context.database` 由 RPC 代理实现，需在 `IsolatedPluginOptions.database` 中按连接映射 `read` 或 `write` 权限，`health()` 结果按授权连接过滤；SQL 事务与迁移回调因不可序列化继续抛出 `CAPABILITY_UNAVAILABLE`。宿主 `request.context.signal` 中断通过 `worker.request.abort` 通知隔离端对应请求的 `AbortController`，插件卸载时中止全部在途请求；隔离端 `context.routes.use()` 记录插件中间件并在路由调用前执行。`IsolatedPluginOptions.sandbox` 提供环境变量白名单/显式环境、子进程 `cwd`/`uid`/`gid`、Worker `resourceLimits` 与堆上限配置，非法组合在注册阶段报 `TypeError`。`pnpm bench` 提供路由、Worker/Process RPC 吞吐与崩溃恢复、超时混沌基准。隔离仍是故障边界而非不可信代码安全沙箱。
+
+## 20. 后续生产扩展
+
+容器级部署策略（seccomp/SELinux、只读文件系统、网络出口与资源配额）需运维侧配合；隔离端同步 `getPlugin()`、`registerChild()` 与回调型数据库事务仍属限制；完整业务生态与更多官方插件作为后续专项。

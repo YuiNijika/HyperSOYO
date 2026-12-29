@@ -2,7 +2,7 @@
 
 Plugin-first RESTful API framework. Everything is a Plugin.
 
-当前完成 **Phase 1–6 与 Phase 7A–7D 核心生产专项**：插件运行时、多数据库、热重载、签名包与远程上传、OTel/Prometheus，以及 Worker Thread / Child Process 双向 RPC 隔离均已实现。剩余主要是隔离能力补全（DB/外部服务异步桥、安全沙箱系统配置）、性能混沌基准和完整业务生态。
+当前完成 **Phase 1–6 与 Phase 7A–7E 核心生产专项**：插件运行时、多数据库、热重载、签名包与远程上传、OTel/Prometheus、Worker Thread / Child Process 双向 RPC 隔离，以及隔离异步服务桥、数据库 RPC 代理、取消信号传播、插件中间件与进程沙箱配置项，并提供性能/混沌基准脚本。剩余主要是容器级安全部署（seccomp、只读文件系统、网络策略）、业务生态与运维集成。
 
 ## 环境
 
@@ -270,10 +270,35 @@ await kernel.loadIsolated('/path/to/plugin', {
 - 隔离端真实加载插件模块并运行生命周期；路由、中间件、事件 envelope、日志和 HTTP 钩子通过双向 RPC 执行。Worker 的 `HttpError` 会还原为宿主真实 HTTP 状态。
 - **Worker exit 或 RPC 超时**会将插件置为 `FAILED`、移除路由并终止隔离端，其他插件不受影响；修复后可 `enable()` 重新实例化。
 - 隔离端在 Worker 内 `isMainThread=false`、独立 Child Process 内 `isMainThread=true`；`pnpm verify` 与打包 dist 在 `node --input-type=module` 父进程下均验证通过。
-- 能力约束：隔离端 `context.services` 只解析本地服务（跨线程同步 `resolve()` 不做假代理），`context.database`、`getPlugin` 和子插件注册暂不支持，路由 `middleware` 请写在 RouteDefinition 上而不是 `context.routes.use()`。
+- 能力约束：隔离端 `context.services` 只解析本地服务，访问宿主服务使用 `context.bridge.resolveService()` 异步代理；`context.database` 需在 `IsolatedPluginOptions.database` 中映射连接读写权限后可用；`getPlugin` 和子插件注册仍不支持。
 - **故障隔离不等于安全沙箱**：Worker/Child 仍可访问 Node fs/process/env。恶意代码防护必须配合容器、低权限 OS 用户、只读文件系统和网络限制。不可序列化结果或永久挂起的 handler 会失败或触发超时。
 
-详见 [Phase 7D 交付记录](docs/development/phase-7d.md)。
+## 隔离能力增强与基准（Phase 7E）
+
+```ts
+await kernel.loadIsolated('/path/to/plugin', {
+  kind: 'process',
+  rpcTimeoutMs: 5000,
+  database: { main: 'read', audit: 'write' },
+  sandbox: {
+    envAllowlist: ['NODE_ENV', 'TZ'],
+    env: { SERVICE_NAME: 'isolated-plugin' },
+    cwd: '/srv/plugins',
+    uid: 1000,
+    gid: 1000,
+    maxOldSpaceSizeMb: 256,
+  },
+});
+```
+
+- `context.bridge.resolveService(name)` 返回仅含可调用方法的异步代理，解析时复用宿主服务容器依赖、所属插件状态与权限校验；本地插件同样提供该门面。
+- 隔离端 `context.database` 通过 RPC 代理访问授权连接，`write` 隐含读权限，`health()` 只返回授权连接；SQL 事务与迁移回调抛 `CAPABILITY_UNAVAILABLE`，需在宿主执行。
+- 客户端断连的 `AbortSignal` 通过 `worker.request.abort` 通知隔离端，隔离端 `request.context.signal` 真实触发；插件卸载时中止全部在途请求。隔离端 `context.routes.use()` 已支持，顺序为宿主全局中间件 → 隔离端插件中间件 → 路由中间件 → preHandler → handler。
+- `sandbox.env` / `envAllowlist` 同时适用于 Worker 与 Child Process；`cwd`、`uid`、`gid` 仅子进程，`resourceLimits` 仅 Worker，误用会在注册阶段报 `TypeError`；`maxOldSpaceSizeMb` 两者通用。Child Process IPC 使用高级序列化。
+- `pnpm bench` 运行普通路由、Worker/Process RPC 吞吐以及 Worker 崩溃检测/恢复、RPC 挂起超时场景；`--quick` 为约四分之一请求量的冒烟模式。
+- 以上仍是故障边界与基础配置项组合，不是不可信代码安全沙箱：seccomp/SELinux、只读文件系统、网络策略和容器编排需部署侧实现。
+
+详见 [Phase 7D 交付记录](docs/development/phase-7d.md) 与 [Phase 7E 交付记录](docs/development/phase-7e.md)。
 
 ## 远程签名 Bundle 上传（Phase 7C）
 
@@ -406,7 +431,7 @@ pnpm verify
 pnpm test:coverage
 ```
 
-`pnpm verify` 依次执行 `clean:check`（禁止源码目录残留编译 JS）、零告警 oxlint、严格类型检查、全部包构建和测试；`test:coverage` 强制核心/官方插件覆盖率门槛（statements 78%、branches 70%、functions 80%、lines 80%）。当前基线为 **26 个测试文件通过、1 个按环境跳过；118 项通过、3 项跳过**；主进程本地实测覆盖率 lines 85.91%、statements 83.71%、functions 86.10%、branches 74.60%（隔离端子进程代码由真实子进程测试验收，不计入主进程行覆盖率）。
+`pnpm verify` 依次执行 `clean:check`（禁止源码目录残留编译 JS）、零告警 oxlint、严格类型检查、全部包构建和测试；`pnpm bench` 输出普通路由、Worker/Process RPC 路由的吞吐与分位耗时，以及 Worker 崩溃恢复、RPC 超时等混沌场景耗时；`test:coverage` 强制核心/官方插件覆盖率门槛（statements 78%、branches 70%、functions 80%、lines 80%）。当前基线为 **27 个测试文件通过、1 个按环境跳过；130 项通过、3 项跳过**；主进程本地实测覆盖率 lines 86.14%、statements 83.90%、functions 86.54%、branches 74.65%（隔离端子进程代码由真实子进程测试验收，不计入主进程行覆盖率）。基准数值基线记录在 [Phase 7E 交付记录](docs/development/phase-7e.md)。
 
 ## 包边界
 
@@ -471,6 +496,7 @@ await http.close();
 - [Phase 7B 交付记录](docs/development/phase-7b.md)
 - [Phase 7C 交付记录](docs/development/phase-7c.md)
 - [Phase 7D 交付记录](docs/development/phase-7d.md)
+- [Phase 7E 交付记录](docs/development/phase-7e.md)
 
 ## 当前限制
 
@@ -480,5 +506,7 @@ await http.close();
 - Config 当前是进程内动态配置服务，不包含配置文件监听、持久化或全量 Schema 校验；Logger 尚未提供独立文件适配器。
 - 管理 Token 在启动时注入；生产部署需自行提供 TLS、Token 保管和轮换机制。
 - Auth 提供校验与授权接口，不内置 JWT 签发、用户注册、Session 存储或 OAuth；生产身份提供方需要独立插件。
-- 插件仍在宿主进程内运行，不是安全沙箱。
-- 请求指标是进程内快照，尚未提供 Prometheus 端点或 OpenTelemetry 导出；禁用插件当前也不做在途请求排空，安全迁移属于 Phase 5。
+- 插件可运行在宿主进程、Worker Thread 或 Child Process；Worker/Child 仅提供故障隔离与基础沙箱配置项，不是不可信代码安全沙箱，容器、seccomp 与只读文件系统需部署侧配置。
+- 隔离端同步 `getPlugin()`、`registerChild()`、SQL 事务回调与迁移回调不支持；`context.bridge` 与 `context.database` 为异步代理。
+- 隔离端 `context.database` 的 SQL 事务与迁移必须在宿主插件执行；Mongo 集合方法可用。
+- 请求指标、OpenTelemetry 与 Prometheus 由官方 Telemetry 插件按配置启用，未配置 `telemetry.token` 时不暴露 `/telemetry/metrics`。
