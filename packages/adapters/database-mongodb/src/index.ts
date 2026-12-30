@@ -137,19 +137,35 @@ class DefaultMongoConnection implements MongoDriverConnection {
   }
 }
 
+function resolveDatabaseName(config: DatabaseConnectionConfig, uri: string): string {
+  if (config.database !== undefined) {
+    if (config.database.trim().length === 0) {
+      throw new Error('MongoDB database name cannot be empty');
+    }
+    return config.database;
+  }
+  try {
+    const name = decodeURIComponent(new URL(uri).pathname.replace(/^\//, '')).split('/')[0];
+    if (name !== undefined && name.trim().length > 0) return name;
+  } catch {
+    // Fall through to the explicit configuration error.
+  }
+  throw new Error('MongoDB database name is required in config.database or connection uri');
+}
+
 export async function createMongoConnection(config: DatabaseConnectionConfig): Promise<MongoDriverConnection> {
   const uri = config.uri ?? `mongodb://${config.host ?? '127.0.0.1'}:${config.port ?? 27017}`;
+  const databaseName = resolveDatabaseName(config, uri);
   const client = new MongoClient(uri, {
     maxPoolSize: config.connectionLimit ?? 10,
     serverSelectionTimeoutMS: config.connectTimeoutMs ?? 5000,
   });
   try {
     await client.connect();
-    if (config.database !== undefined) await client.db(config.database).command({ ping: 1 });
-    else await client.db('admin').command({ ping: 1 });
+    await client.db(databaseName).command({ ping: 1 });
   } catch (error) {
     await client.close().catch(() => undefined);
     throw error;
   }
-  return new DefaultMongoConnection(client, client.db(config.database));
+  return new DefaultMongoConnection(client, client.db(databaseName));
 }

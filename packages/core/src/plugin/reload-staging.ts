@@ -145,6 +145,12 @@ export class CandidateServiceContainer implements ContextServiceContainer {
     return this.definitions.has(name) || this.fallback.has(name);
   }
 
+  public hasDefinition(name: string): boolean {
+    if (this.promoted !== undefined) return this.promoted.hasDefinition(name);
+    const fallback = this.fallback as ServiceContainer & { hasDefinition?: (value: string) => boolean };
+    return this.definitions.has(name) || fallback.hasDefinition?.(name) === true;
+  }
+
   public remove(name: string): void {
     if (this.promoted !== undefined) return this.promoted.remove(name);
     this.definitions.delete(name);

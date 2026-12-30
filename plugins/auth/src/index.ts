@@ -5,7 +5,7 @@ import type {
   RequestPrincipal,
   RouteMiddleware,
 } from '@hypersoyo/contracts';
-import { HttpError, ServiceScope } from '@hypersoyo/contracts';
+import { HttpError, ServiceScope, parseBearerToken } from '@hypersoyo/contracts';
 
 export type TokenVerifier = (
   token: string,
@@ -25,11 +25,11 @@ export class AuthService {
   ): RouteMiddleware {
     return async (request, next) => {
       const authorization = request.headers['authorization'];
-      const match = typeof authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(authorization) : null;
-      if (match?.[1] === undefined) {
+      const token = parseBearerToken(authorization);
+      if (token === undefined) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Missing or malformed Bearer token');
       }
-      const principal = await verifier(match[1], request.context);
+      const principal = await verifier(token, request.context);
       if (principal === undefined) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Token verification failed');
       }

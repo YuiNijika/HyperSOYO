@@ -32,7 +32,12 @@ interface ServiceDefinition {
 
 export interface ContextServiceContainer extends ServiceContainer {
   forRequest(request: RequestContext): ServiceResolver;
+  /** Read-only definition existence check without invoking service factories. */
+  hasDefinition(name: string): boolean;
 }
+
+/** Caller-scoped service view applied on resolve without mutating the shared service. */
+export type ServiceView = (service: unknown, metadata: PluginMetadata) => unknown;
 
 export interface PromotedServiceDefinition {
   readonly name: string;
@@ -51,7 +56,15 @@ export class BoundServiceContainer implements ContextServiceContainer {
     private readonly assertActive: () => void,
     private readonly instanceId: string = caller,
     private readonly metadataOverride?: PluginMetadata,
+    private readonly serviceViews: Readonly<Record<string, ServiceView>> = {},
   ) {}
+
+  private view<T>(name: string, service: unknown): T {
+    const view = this.serviceViews[name];
+    if (view === undefined) return service as T;
+    const metadata = this.metadataOverride ?? this.container.getCallerMetadata(this.caller);
+    return view(service, metadata) as T;
+  }
 
   public provide<T>(name: string, service: T, options: ServiceOptions = {}): void {
     this.assertActive();
@@ -69,7 +82,7 @@ export class BoundServiceContainer implements ContextServiceContainer {
 
   public resolve<T>(name: string): T {
     this.assertActive();
-    return this.container.resolve<T>(this.caller, name, undefined, this.metadataOverride);
+    return this.view<T>(name, this.container.resolve<T>(this.caller, name, undefined, this.metadataOverride));
   }
 
   public has(name: string): boolean {
@@ -77,15 +90,21 @@ export class BoundServiceContainer implements ContextServiceContainer {
     return this.container.has(this.caller, name, this.metadataOverride);
   }
 
+  /** @internal Existence check without factory side effects, used by the isolation bridge. */
+  public hasDefinition(name: string): boolean {
+    this.assertActive();
+    return this.container.hasDefinition(name);
+  }
+
   public forRequest(request: RequestContext): ServiceResolver {
     return {
       resolve: <T>(name: string): T => {
         this.assertActive();
-        return this.container.resolve<T>(this.caller, name, request, this.metadataOverride);
+        return this.view<T>(name, this.container.resolve<T>(this.caller, name, request, this.metadataOverride));
       },
       has: (name: string): boolean => {
         this.assertActive();
-        return this.container.has(this.caller, name);
+        return this.container.has(this.caller, name, this.metadataOverride);
       },
     };
   }
@@ -226,6 +245,16 @@ export class DefaultServiceContainer {
       throw new ServiceNotFoundError(name);
     }
     return definition.instance ?? definition.value;
+  }
+
+  /** Read-only existence check that never invokes a service factory. */
+  public hasDefinition(name: string): boolean {
+    return this.definitions.has(name);
+  }
+
+  /** Metadata of a registered caller, used by scoped service views. */
+  public getCallerMetadata(caller: string): PluginMetadata {
+    return this.registry.get(caller).metadata;
   }
 
   public has(caller: string, name: string, callerMetadata?: PluginMetadata): boolean {

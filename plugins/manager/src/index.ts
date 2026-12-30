@@ -14,15 +14,18 @@ import {
   HttpError,
   HyperSOYOError,
   HyperSOYOErrorCode,
+  parseBearerToken,
 } from '@hypersoyo/contracts';
 import type { BaseService } from '@hypersoyo/plugin-base';
 import type { LoggerService } from '@hypersoyo/plugin-logger';
+import { resolve } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 export default class SystemManagerPlugin implements HyperPlugin {
   private token?: string;
   private context?: PluginContext;
   private routesMounted = false;
+  private allowedSourceRoots?: readonly string[];
 
   public async register(context: PluginContext): Promise<void> {
     this.context = context;
@@ -51,6 +54,13 @@ export default class SystemManagerPlugin implements HyperPlugin {
     }
     this.token = token;
     this.context = context;
+    const configuredRoots = context.config['allowedSourceRoots'];
+    if (configuredRoots !== undefined) {
+      if (!Array.isArray(configuredRoots) || !configuredRoots.every((item) => typeof item === 'string')) {
+        throw new TypeError('System Manager allowedSourceRoots must be a string array');
+      }
+      this.allowedSourceRoots = configuredRoots.map((item) => resolve(item));
+    }
     const plugins = context.services.resolve<PluginManager>('plugin.manager');
     const routeManager = context.services.resolve<RouteManager>('route.manager');
     const requestMetrics = context.services.resolve<RequestMetricsReader>('request.metrics');
@@ -107,6 +117,7 @@ export default class SystemManagerPlugin implements HyperPlugin {
           (keyId !== undefined && typeof keyId !== 'string')) {
         throw new HttpError(400, 'INVALID_PACKAGE_INSTALL', 'sourceDirectory string is required');
       }
+      this.assertSourceAllowed(sourceDirectory);
       return base.success(
         await plugins.install(sourceDirectory, {
           ...(expectedSha256 !== undefined ? { expectedSha256 } : {}),
@@ -135,6 +146,7 @@ export default class SystemManagerPlugin implements HyperPlugin {
           (keyId !== undefined && typeof keyId !== 'string')) {
         throw new HttpError(400, 'INVALID_PACKAGE_UPDATE', 'sourceDirectory string is required');
       }
+      this.assertSourceAllowed(sourceDirectory);
       return base.success(
         await plugins.update(name, sourceDirectory, {
           ...(expectedSha256 !== undefined ? { expectedSha256 } : {}),
@@ -203,20 +215,42 @@ export default class SystemManagerPlugin implements HyperPlugin {
   public async onDisable(): Promise<void> {
     await this.unmountHttpRoutes();
     delete this.token;
+    delete this.allowedSourceRoots;
   }
 
   public async dispose(): Promise<void> {
     await this.unmountHttpRoutes();
     delete this.token;
+    delete this.allowedSourceRoots;
+  }
+
+  private assertSourceAllowed(sourceDirectory: string): void {
+    if (this.allowedSourceRoots === undefined) return;
+    const target = resolve(sourceDirectory);
+    const allowed = this.allowedSourceRoots.some((root) =>
+      target === root ||
+      target.startsWith(`${root}/`) ||
+      target.startsWith(`${root}\\`),
+    );
+    if (!allowed) {
+      throw new HttpError(403, 'SOURCE_NOT_ALLOWED', 'Package source directory is outside allowedSourceRoots');
+    }
   }
 
   private readonly authenticate = async (request: RouteRequest): Promise<void> => {
+    const principal = request.context.principal;
+    if (principal !== undefined) {
+      const permissions = principal.permissions ?? [];
+      if (!permissions.includes('system.manage') && !permissions.includes('*')) {
+        throw new HttpError(403, 'FORBIDDEN', 'Principal lacks system.manage');
+      }
+    }
     const authorization = request.headers['authorization'];
     if (typeof authorization !== 'string') {
       throw new HttpError(401, 'UNAUTHORIZED', 'Missing Bearer token');
     }
-    const [scheme, provided, ...rest] = authorization.split(' ');
-    if (scheme !== 'Bearer' || provided === undefined || rest.length > 0 || !this.matches(provided)) {
+    const provided = parseBearerToken(authorization);
+    if (provided === undefined || !this.matches(provided)) {
       throw new HttpError(401, 'UNAUTHORIZED', 'Invalid Bearer token');
     }
   };
@@ -274,6 +308,9 @@ export default class SystemManagerPlugin implements HyperPlugin {
       }
       if (error.code === HyperSOYOErrorCode.PLUGIN_DRAIN_TIMEOUT) {
         return new HttpError(504, 'PLUGIN_DRAIN_TIMEOUT', error.message, { cause: error });
+      }
+      if (error.code === HyperSOYOErrorCode.PERMISSION_DENIED) {
+        return new HttpError(403, 'FORBIDDEN', error.message, { cause: error });
       }
     }
     return error;

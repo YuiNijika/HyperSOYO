@@ -6,7 +6,7 @@ import type {
   TelemetryController,
   TelemetryTraceBackend,
 } from '@hypersoyo/contracts';
-import { createRouteResponse, HttpError } from '@hypersoyo/contracts';
+import { createRouteResponse, HttpError, parseBearerToken } from '@hypersoyo/contracts';
 import { SpanStatusCode } from '@opentelemetry/api';
 import {
   BatchSpanProcessor,
@@ -120,8 +120,7 @@ export default class TelemetryPlugin implements HyperPlugin, TelemetryAwarePlugi
     const expected = Buffer.from(token);
     return async (request) => {
       const authorization = request.headers['authorization'];
-      const match = typeof authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(authorization) : null;
-      const provided = match?.[1] ?? '';
+      const provided = parseBearerToken(authorization) ?? '';
       const actual = Buffer.from(provided);
       if (provided === '' || expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
         throw new HttpError(401, 'UNAUTHORIZED', 'Invalid telemetry token');

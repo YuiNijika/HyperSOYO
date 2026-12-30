@@ -212,11 +212,11 @@ async function createProject(
   const server = `import { createCoreKernel, createDefaultLogger } from '@hypersoyo/core';
 import { FastifyAdapter } from '@hypersoyo/fastify';
 
-const token = process.env['SYSTEM_MANAGER_TOKEN'];
-if (token === undefined || token.length < 16) throw new Error('SYSTEM_MANAGER_TOKEN is required');
-const kernel = createCoreKernel({ logger: createDefaultLogger(), config: { manager: { token } } });
+// Place official plugins in the plugins directory and grant their privileged
+// capabilities via capabilityGrants (e.g. manager: ['system.manage']).
+const kernel = createCoreKernel({ logger: createDefaultLogger() });
 const http = new FastifyAdapter(kernel);
-await kernel.load(['./plugins']);
+await kernel.load([process.env['HYPERSOYO_PLUGINS_DIR'] ?? './plugins']);
 await http.listen({ port: Number(process.env['PORT'] ?? 3000), host: process.env['HOST'] ?? '127.0.0.1' });
 `;
   await Promise.all([
@@ -227,7 +227,7 @@ await http.listen({ port: Number(process.env['PORT'] ?? 3000), host: process.env
       devDependencies: { typescript: '^6.0.3', tsx: '^4.23.16' },
     }, null, 2)),
     writeFile(join(target, 'src', 'server.ts'), server),
-    writeFile(join(target, '.env.example'), 'SYSTEM_MANAGER_TOKEN=replace-with-a-long-random-token\nPORT=3000\n'),
+    writeFile(join(target, '.env.example'), 'PORT=3000\nHOST=127.0.0.1\n# HYPERSOYO_PLUGINS_DIR=./plugins\n'),
     writeFile(join(target, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, outDir: 'dist', rootDir: 'src', skipLibCheck: true },
       include: ['src/**/*.ts'],
@@ -543,7 +543,7 @@ function helpText(): string {
   return [
     'HyperSOYO CLI',
     '  hypersoyo info',
-    '  hypersoyo create <project-name> [--directory <parent>]',
+    '  hypersoyo create <project-name> [--directory <parent>]  (minimal runtime; add official plugins and capabilityGrants)',
     '  hypersoyo dev | start',
     '  hypersoyo plugin create <name> [--directory <parent>]',
     '  hypersoyo plugin inspect [name] [--directory <root>]',

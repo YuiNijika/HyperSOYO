@@ -48,7 +48,6 @@ export interface HyperPlugin {
   ready?(): Promise<void>;
   onEnable?(): Promise<void>;
   onDisable?(): Promise<void>;
-  onUpdate?(): Promise<void>;
   dispose?(): Promise<void>;
 }
 

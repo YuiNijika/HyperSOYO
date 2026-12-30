@@ -120,7 +120,7 @@ function isSql(driver: DriverConnection): driver is SqlDriverConnection {
   return driver.driver !== 'mongodb';
 }
 
-function assertReadOnlySql(sql: string): void {
+function assertReadOnlySql(sql: string, driver: DatabaseDriverName = 'mysql'): void {
   const tokens: string[] = [];
   let lastSignificant = 0;
   let index = 0;
@@ -156,7 +156,8 @@ function assertReadOnlySql(sql: string): void {
           index += 1;
           break;
         }
-        if (sql[index] === '\\' && quote === "'") index += 1;
+        // MySQL treats backslash as a string escape; PostgreSQL standard strings do not.
+        if (sql[index] === '\\' && quote === "'" && driver === 'mysql') index += 1;
         index += 1;
       }
       lastSignificant = index;
@@ -206,9 +207,10 @@ function assertReadOnlySql(sql: string): void {
 function transactionView(
   transaction: SqlDriverExecutor,
   check: (permission: string) => void,
+  driver: DatabaseDriverName,
 ): SqlTransaction {
   return {
-    query: (sql, params) => { check('database.read'); assertReadOnlySql(sql); return transaction.executeQuery(sql, params); },
+    query: (sql, params) => { check('database.read'); assertReadOnlySql(sql, driver); return transaction.executeQuery(sql, params); },
     execute: (sql, params) => { check('database.write'); return transaction.executeQuery(sql, params); },
   };
 }
@@ -221,7 +223,7 @@ function sqlView(
     driver: driver.driver,
     query: async <Row extends object = Record<string, unknown>>(sql: string, params: DatabaseParameters = []) => {
       check('database.read');
-      assertReadOnlySql(sql);
+      assertReadOnlySql(sql, driver.driver);
       return driver.executeQuery<Row>(sql, params);
     },
     execute: async <Row extends object = Record<string, unknown>>(sql: string, params: DatabaseParameters = []) => {
@@ -230,7 +232,7 @@ function sqlView(
     },
     transaction: async <T>(operation: (transaction: SqlTransaction) => Promise<T>) => {
       check('database.write');
-      return driver.transaction((transaction) => operation(transactionView(transaction, check)));
+      return driver.transaction((transaction) => operation(transactionView(transaction, check, driver.driver)));
     },
   };
 }
@@ -293,7 +295,7 @@ export class DatabaseManager implements DatabaseServiceProvider {
             `Connection ${name} uses MongoDB; use session-specific driver capabilities instead of SQL transaction semantics`,
           );
         }
-        return managed.driver.transaction((tx) => operation(transactionView(tx, check)));
+        return managed.driver.transaction((tx) => operation(transactionView(tx, check, managed.driver.driver)));
       },
       migrate: async (name, migrations) => {
         check('database.write');

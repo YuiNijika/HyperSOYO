@@ -6,7 +6,7 @@ import type {
   RouteSecurityRequirement,
   RouteSchema,
 } from '@hypersoyo/contracts';
-import { createRouteResponse, HttpError } from '@hypersoyo/contracts';
+import { createRouteResponse, HttpError, parseBearerToken } from '@hypersoyo/contracts';
 import { timingSafeEqual } from 'node:crypto';
 
 export interface OpenApiBuildOptions {
@@ -204,8 +204,7 @@ export default class OpenApiPlugin implements HyperPlugin {
     const expected = Buffer.from(token);
     return async (request) => {
       const authorization = request.headers['authorization'];
-      const match = typeof authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(authorization) : null;
-      const provided = match?.[1] ?? '';
+      const provided = parseBearerToken(authorization) ?? '';
       const actual = Buffer.from(provided);
       if (
         provided === '' ||

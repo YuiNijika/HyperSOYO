@@ -11,14 +11,33 @@ export interface TransportSandboxOptions {
   readonly maxOldSpaceSizeMb?: number;
 }
 
+/** Isolated runtimes must never inherit host preload or debug flags (--require, --import, --loader, --inspect). */
+const ALLOWED_CHILD_EXEC_ARGV = /^--(?:experimental-strip-types|experimental-transform-types|disable-warning|no-warnings)(?:=|$)/;
+
 function childExecArgv(): string[] {
-  return process.execArgv.filter((arg) => !arg.startsWith('--input-type'));
+  return process.execArgv.filter((arg) => ALLOWED_CHILD_EXEC_ARGV.test(arg));
+}
+
+/** Minimal environment required to run Node; never inherits host secrets by default. */
+const DEFAULT_ENV_ALLOWLIST = [
+  'PATH', 'SYSTEMROOT', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'COMSPEC',
+];
+const SENSITIVE_ENV_NAME = /password|PASS|SECRET|TOKEN|KEY|CREDENTIAL|AUTH/i;
+
+function defaultChildEnvironment(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of DEFAULT_ENV_ALLOWLIST) {
+    const value = process.env[name];
+    if (value !== undefined && !SENSITIVE_ENV_NAME.test(name)) env[name] = value;
+  }
+  return env;
 }
 
 function childEnvironment(env: Readonly<Record<string, string>> | undefined): NodeJS.ProcessEnv {
-  return env !== undefined
-    ? { ...env, HYPERSOYO_CHILD_ISOLATION: '1' }
-    : { ...process.env, HYPERSOYO_CHILD_ISOLATION: '1' };
+  return {
+    ...(env !== undefined ? env : defaultChildEnvironment()),
+    HYPERSOYO_CHILD_ISOLATION: '1',
+  };
 }
 
 export class WorkerThreadTransport implements RpcTransport {
@@ -27,7 +46,7 @@ export class WorkerThreadTransport implements RpcTransport {
 
   public constructor(entryPath: string, sandbox: TransportSandboxOptions = {}) {
     const options: WorkerOptions = { execArgv: childExecArgv() };
-    if (sandbox.env !== undefined) options.env = { ...sandbox.env };
+    options.env = childEnvironment(sandbox.env);
     if (sandbox.resourceLimits !== undefined || sandbox.maxOldSpaceSizeMb !== undefined) {
       const limits: ResourceLimits = { ...sandbox.resourceLimits };
       if (sandbox.maxOldSpaceSizeMb !== undefined && limits.maxOldGenerationSizeMb === undefined) {

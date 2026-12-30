@@ -357,17 +357,27 @@ class WorkerProxyContext implements PluginContext {
       })),
     };
     this.http = {
-      onRequest: (handler) => {
+      onRequest: (handler, options) => {
         this.permissions.require('http.register');
         const id = randomUUID();
         httpHandlers.set(id, { kind: 'request', handler: handler as (...args: never[]) => unknown });
-        rpc.notify('host.http.register', { id, kind: 'request' });
+        rpc.notify('host.http.register', {
+          id,
+          kind: 'request',
+          ...(options?.priority !== undefined ? { priority: options.priority } : {}),
+          ...(options?.phase !== undefined ? { phase: options.phase } : {}),
+        });
       },
-      onSend: (handler) => {
+      onSend: (handler, options) => {
         this.permissions.require('http.register');
         const id = randomUUID();
         httpHandlers.set(id, { kind: 'send', handler: handler as (...args: never[]) => unknown });
-        rpc.notify('host.http.register', { id, kind: 'send' });
+        rpc.notify('host.http.register', {
+          id,
+          kind: 'send',
+          ...(options?.priority !== undefined ? { priority: options.priority } : {}),
+          ...(options?.phase !== undefined ? { phase: options.phase } : {}),
+        });
       },
     };
   }

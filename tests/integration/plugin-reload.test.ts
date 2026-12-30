@@ -232,7 +232,11 @@ describe('Phase 5B candidate Generation reload', () => {
     const token = '{{SECRET_h6w6xkt5}}';
     const headers = { authorization: `Bearer ${token}` };
     const versions = { current: 1 };
-    kernel = createCoreKernel({ logger: silentLogger, config: { manager: { token } } });
+    kernel = createCoreKernel({
+      logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
+      config: { manager: { token } },
+    });
     adapter = new FastifyAdapter(kernel);
     await kernel.register([
       { metadata: createMetadata('base', { version: '0.1.0', type: 'system' }), instance: new BasePlugin() },

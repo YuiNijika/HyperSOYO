@@ -470,7 +470,10 @@ if (token === undefined || token.length < 16) {
   throw new Error('SYSTEM_MANAGER_TOKEN must contain at least 16 characters');
 }
 
-const kernel = createCoreKernel({ config: { manager: { token } } });
+const kernel = createCoreKernel({
+  capabilityGrants: { manager: ['system.manage'], security: ['http.security'] },
+  config: { manager: { token } },
+});
 // trustProxy 默认关闭，仅在可信反向代理后按需开启 以让 request.ip 读取 X-Forwarded-For
 const http = new FastifyAdapter(kernel, { trustProxy: false });
 
@@ -481,6 +484,18 @@ await http.close();
 ```
 
 插件入口必须是 `plugin.json` 中 `main` 指向的 ESM 文件，并默认导出实现 `HyperPlugin` 的类或对象。注册业务路由需要 `route.register`，发布/订阅事件分别需要 `event.publish` / `event.subscribe`，解析 Core 管理服务需要 `system.manage`。
+
+### 权限与隔离边界
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `capabilityGrants` | `{}` | 宿主授予的特权权限（`system.manage`、`http.security`、`config.secrets`）。插件 manifest 自声明一律拒绝，必须按插件名显式授权 |
+| `config.manager.allowedSourceRoots` | 未限制 | 限制 `/system/plugins/install`、`/update` 的 `sourceDirectory` 必须位于指定根目录内；生产环境建议配置并开启 `requirePackageSignatures` |
+| `loadIsolated(dir, { bridgeServices })` | `[]` | 隔离插件可跨 RPC 访问的宿主服务白名单；`plugin.manager`、`route.manager`、`route.reader`、`request.metrics` 永远不可跨隔离边界访问 |
+| `loadIsolated(dir, { sandbox })` | 最小环境白名单 | 默认仅传递运行 Node 所需的基础环境变量（不继承宿主密钥）；可用 `sandbox.envAllowlist` 或 `sandbox.env` 显式扩展 |
+| `http.onRequest/onSend(handler, { priority, phase })` | `0` / normal | `priority` 钳制在 `[-100, 100]`；`phase: 'security'` 为内核保留通道（需 `http.security` 授权）：onRequest 最先执行，onSend 最后执行，业务无法抢占或覆盖安全头 |
+
+若启用 Auth 插件并通过中间件设置 `request.context.principal`，System Manager 同时要求 Principal 具备 `system.manage`（或 `*`）权限。
 
 ## 文档
 

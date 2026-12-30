@@ -29,10 +29,12 @@ import {
   PluginState,
   ServiceAccessError,
   CapabilityUnavailableError,
+  PermissionDeniedError,
 } from '@hypersoyo/contracts';
 import {
   CORE_SERVICE_OWNER,
   DefaultServiceContainer,
+  type ServiceView,
 } from '../container/service-container.js';
 import { DefaultDependencyResolver } from '../dependency/dependency-resolver.js';
 import { DefaultLifecycleManager } from '../lifecycle/lifecycle-manager.js';
@@ -79,7 +81,22 @@ export interface PluginManagerOptions {
   readonly routePrefix?: string;
   readonly packageManager?: PluginPackageManager;
   readonly telemetry?: TelemetryController;
+  /**
+   * Host-side capability grants by plugin name. Privileged permissions such as
+   * `system.manage` are never inferred from a plugin's own manifest; they must be
+   * granted explicitly by the host.
+   */
+  readonly capabilityGrants?: Readonly<Record<string, readonly string[]>>;
+  /** Caller-scoped service views applied on resolve, keyed by service name. */
+  readonly serviceViews?: Readonly<Record<string, ServiceView>>;
 }
+
+/** Permissions that grant host-level control and can never be self-declared by a plugin. */
+const PRIVILEGED_CAPABILITIES: ReadonlySet<string> = new Set([
+  'system.manage',
+  'http.security',
+  'config.secrets',
+]);
 
 export class DefaultPluginManager implements PluginManager, PluginContextHost {
   private readonly registry: PluginRegistry;
@@ -93,7 +110,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   private readonly drainTimeoutMs: number;
   private readonly shutdownDrainTimeoutMs: number;
   private readonly protectedPlugins: ReadonlySet<string>;
-  private readonly disableOperations = new Map<string, Promise<void>>();
+  private readonly disableOperations = new Map<string, Promise<readonly unknown[]>>();
   private readonly runtimeState?: RuntimeStateStore;
   private readonly eventBus: DefaultEventBus | undefined;
   private readonly httpFeatures: DefaultHttpFeatures | undefined;
@@ -102,10 +119,14 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   private readonly packageManager: PluginPackageManager | undefined;
   private readonly telemetry: TelemetryController | undefined;
   private readonly operationQueues = new Map<string, Promise<void>>();
+  private readonly capabilityGrants: Readonly<Record<string, readonly string[]>>;
+  private readonly serviceViews: Readonly<Record<string, ServiceView>>;
   private shuttingDown = false;
   private shutdownPromise: Promise<void> | undefined;
   private readonly activeRegistrations = new Set<Promise<void>>();
   private readonly operationScope = new AsyncLocalStorage<string>();
+  private readonly globalScope = new AsyncLocalStorage<boolean>();
+  private globalQueue: Promise<void> | undefined;
 
   public constructor(options: PluginManagerOptions = {}) {
     this.registry = new PluginRegistry();
@@ -129,6 +150,18 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     this.defaultRoutePrefix = options.routePrefix ?? '/api';
     this.packageManager = options.packageManager;
     this.telemetry = options.telemetry;
+    this.capabilityGrants = options.capabilityGrants ?? {};
+    this.serviceViews = options.serviceViews ?? {};
+  }
+
+  /** Reject self-declared privileged permissions; only host grants can authorize them. */
+  private assertPermittedCapabilities(pluginName: string, permissions: readonly string[]): void {
+    const granted = new Set(this.capabilityGrants[pluginName] ?? []);
+    for (const permission of permissions) {
+      if (PRIVILEGED_CAPABILITIES.has(permission) && !granted.has(permission)) {
+        throw new PermissionDeniedError(pluginName, permission);
+      }
+    }
   }
 
   /** @internal Core capabilities remain subject to the caller's manifest permissions. */
@@ -169,6 +202,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       if (this.registry.has(name) && this.registry.get(name).state !== PluginState.DISPOSED) {
         throw new DuplicatePluginError(name);
       }
+      this.assertPermittedCapabilities(name, plugin.metadata.permissions);
       incomingNames.add(name);
     }
     const graphNodes = [
@@ -184,6 +218,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       })),
     ];
     const order = this.resolver.resolve(graphNodes);
+    this.assertDeclaredChildren(plugins);
 
     for (const plugin of plugins) {
       this.attachTelemetryIfSupported(plugin.instance);
@@ -207,7 +242,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   }
 
   public enable(pluginName: string): Promise<void> {
-    return this.enqueueOperation(pluginName, () => this.performEnable(pluginName));
+    return this.runGlobal(() => this.enqueueOperation(pluginName, () => this.performEnable(pluginName)));
   }
 
   private async performEnable(pluginName: string): Promise<void> {
@@ -226,7 +261,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   }
 
   public retry(pluginName: string): Promise<void> {
-    return this.enqueueOperation(pluginName, () => this.performRetryGuarded(pluginName));
+    return this.runGlobal(() => this.enqueueOperation(pluginName, () => this.performRetryGuarded(pluginName)));
   }
 
   private async performRetryGuarded(pluginName: string): Promise<void> {
@@ -289,8 +324,11 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       throw new CapabilityUnavailableError('plugin package install', 'CoreKernel packageManager');
     }
     // Only read plugin.json before verification. Never import package code until hash/signature checks pass.
-    const inspected = await this.packageManager.inspectManifest(sourceDirectory);
-    return this.enqueueOperation(inspected.name, () => this.performInstall(sourceDirectory, inspected.name, options));
+    const packageManager = this.packageManager;
+    return this.runGlobal(async () => {
+      const inspected = await packageManager.inspectManifest(sourceDirectory);
+      return this.enqueueOperation(inspected.name, () => this.performInstall(sourceDirectory, inspected.name, options));
+    });
   }
 
   private async performInstall(
@@ -334,7 +372,9 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     sourceDirectory: string,
     options: PackageUpdateOptions = {},
   ): Promise<PluginSnapshot> {
-    return this.enqueueOperation(pluginName, () => this.performUpdate(pluginName, sourceDirectory, options));
+    return this.runGlobal(() =>
+      this.enqueueOperation(pluginName, () => this.performUpdate(pluginName, sourceDirectory, options)),
+    );
   }
 
   private async performUpdate(
@@ -386,13 +426,15 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   }
 
   public reload(pluginName: string, options: ReloadOptions = {}): Promise<PluginSnapshot> {
-    const existing = this.reloadOperations.get(pluginName);
-    if (existing !== undefined) return existing;
-    const operation = this.enqueueOperation(pluginName, () => this.performReload(pluginName, options)).finally(() => {
-      if (this.reloadOperations.get(pluginName) === operation) this.reloadOperations.delete(pluginName);
+    return this.runGlobal(() => {
+      const existing = this.reloadOperations.get(pluginName);
+      if (existing !== undefined) return existing;
+      const operation = this.enqueueOperation(pluginName, () => this.performReload(pluginName, options)).finally(() => {
+        if (this.reloadOperations.get(pluginName) === operation) this.reloadOperations.delete(pluginName);
+      });
+      this.reloadOperations.set(pluginName, operation);
+      return operation;
     });
-    this.reloadOperations.set(pluginName, operation);
-    return operation;
   }
 
   private async performReload(pluginName: string, options: ReloadOptions): Promise<PluginSnapshot> {
@@ -410,8 +452,10 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         `Plugin ${pluginName} reload requires an instanceFactory that returns a new instance`,
       );
     }
+    const candidateMetadata = immutableMetadata(options.metadata ?? record.metadata);
+    this.assertPermittedCapabilities(pluginName, candidateMetadata.permissions);
     const candidate: PluginRecord = {
-      metadata: immutableMetadata(options.metadata ?? record.metadata),
+      metadata: candidateMetadata,
       instance: nextInstance,
       instanceId: randomUUID(),
       instanceFactory: options.instanceFactory !== undefined
@@ -438,6 +482,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       assertCandidateActive,
       candidate.instanceId,
       candidate.metadata,
+      this.serviceViews,
     );
     const stagedServices = new CandidateServiceContainer(fallbackServices);
     const candidateEvents = new PluginEventBus(
@@ -480,10 +525,18 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     );
     const context = candidateContext;
     let candidateCleaned = false;
+    let candidateEnabled = false;
     const cleanupOnce = async (): Promise<void> => {
       if (candidateCleaned) return;
       candidateCleaned = true;
-      await this.cleanupCandidate(candidate, context, stagedServices, candidateEvents, candidateHttp);
+      await this.cleanupCandidate(
+        candidate,
+        context,
+        stagedServices,
+        candidateEvents,
+        candidateHttp,
+        candidateEnabled,
+      );
     };
 
     try {
@@ -497,6 +550,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       await candidate.instance.mount?.();
       await candidate.instance.ready?.();
       await candidate.instance.onEnable?.();
+      candidateEnabled = true;
       candidateLifecycle.transition(pluginName, PluginState.READY);
     } catch (error) {
       if (candidate.state !== PluginState.FAILED) candidateLifecycle.transition(pluginName, PluginState.FAILED);
@@ -537,6 +591,8 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         pluginName,
         () => context.assertActive(),
         candidate.instanceId,
+        candidate.metadata,
+        this.serviceViews,
       ));
 
       const previousInstance = record.instance;
@@ -575,6 +631,12 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         await candidate.instance.onReloadCommit?.();
       } catch (activationError) {
         await this.fail(record, activationError);
+        await this.performRetryGuarded(pluginName).catch((recoveryError: unknown) => {
+          this.logger.error('Reload commit recovery failed', {
+            plugin: pluginName,
+            error: recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+          });
+        });
         throw activationError;
       }
       this.lifecycle.transition(pluginName, PluginState.READY);
@@ -617,6 +679,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     services: CandidateServiceContainer,
     events: PluginEventBus,
     http: BoundHttpFeatures,
+    enabled: boolean,
   ): Promise<void> {
     await context.dispose().catch((error: unknown) => {
       this.logger.warn('Candidate context cleanup failed', { error: String(error) });
@@ -624,6 +687,11 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     services.clearLocal();
     events.dispose();
     http.dispose();
+    if (enabled) {
+      await candidate.instance.onDisable?.().catch((error: unknown) => {
+        this.logger.warn('Candidate instance onDisable failed', { error: String(error) });
+      });
+    }
     if (!candidate.disposeCalled) {
       candidate.disposeCalled = true;
       await candidate.instance.dispose?.().catch((error: unknown) => {
@@ -657,24 +725,27 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   }
 
   public disable(pluginName: string, options: LifecycleOperationOptions = {}): Promise<void> {
-    return this.enqueueOperation(pluginName, async () => {
-      await this.disableInternalForCaller(pluginName, options);
+    return this.runGlobal(() => this.enqueueOperation(pluginName, async () => {
+      const errors = await this.disableInternalForCaller(pluginName, options);
       await this.persistEnabled(pluginName, false);
-    });
+      if (errors.length > 0) {
+        throw new AggregateError(errors, `Cascade disable reported errors for ${pluginName}`);
+      }
+    }));
   }
 
   public unload(pluginName: string, options: LifecycleOperationOptions = {}): Promise<void> {
-    return this.enqueueOperation(pluginName, async () => {
+    return this.runGlobal(() => this.enqueueOperation(pluginName, async () => {
       this.assertProtectedCascade(pluginName, options.force ?? false);
       await this.unloadInternal(pluginName, this.collectSubtree(pluginName), false);
-    });
+    }));
   }
 
   public remove(
     pluginName: string,
     options: LifecycleOperationOptions = {},
   ): Promise<PluginSnapshot> {
-    return this.enqueueOperation(pluginName, () => this.removeInternal(pluginName, options));
+    return this.runGlobal(() => this.enqueueOperation(pluginName, () => this.removeInternal(pluginName, options)));
   }
 
   private async removeInternal(pluginName: string, options: LifecycleOperationOptions): Promise<PluginSnapshot> {
@@ -694,7 +765,10 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     return result;
   }
 
-  private async disableInternalForCaller(pluginName: string, options: LifecycleOperationOptions): Promise<void> {
+  private async disableInternalForCaller(
+    pluginName: string,
+    options: LifecycleOperationOptions,
+  ): Promise<readonly unknown[]> {
     this.assertProtectedCascade(pluginName, options.force ?? false);
     const existing = this.disableOperations.get(pluginName);
     if (existing !== undefined) return existing;
@@ -802,6 +876,14 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         return;
       }
     }
+    this.assertPermittedCapabilities(plugin.metadata.name, plugin.metadata.permissions);
+    const declaredChildren = parentRecord.metadata.children;
+    if (declaredChildren.length > 0 && !declaredChildren.includes(plugin.metadata.name)) {
+      throw new DependencyResolutionError(
+        `Child ${plugin.metadata.name} is not declared in ${parent} metadata.children`,
+        { parent, child: plugin.metadata.name },
+      );
+    }
     this.registry.add({ ...plugin, parent });
     try {
       this.resolver.resolve(
@@ -851,7 +933,11 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
   }
 
   private async performShutdown(): Promise<void> {
-    await Promise.allSettled([...this.activeRegistrations, ...this.operationQueues.values()]);
+    await Promise.allSettled([
+      ...this.activeRegistrations,
+      ...this.operationQueues.values(),
+      ...(this.globalQueue !== undefined ? [this.globalQueue] : []),
+    ]);
     const order = this.resolver
       .resolve(
         this.registry.list().map((record) => ({
@@ -874,6 +960,20 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     if (errors.length > 0) {
       throw new AggregateError(errors, 'Core kernel shutdown failed');
     }
+  }
+
+  /** Serialize operations that cascade across plugins; re-entrant calls from within an operation pass through. */
+  private runGlobal<T>(task: () => Promise<T>): Promise<T> {
+    if (this.globalScope.getStore() === true) return task();
+    const previous = this.globalQueue;
+    const run = (): Promise<T> => this.globalScope.run(true, task);
+    const result = previous === undefined ? run() : previous.then(run, run);
+    const tail = result.then(() => undefined, () => undefined);
+    this.globalQueue = tail;
+    void tail.then(() => {
+      if (this.globalQueue === tail) this.globalQueue = undefined;
+    });
+    return result;
   }
 
   private enqueueOperation<T>(pluginName: string, task: () => Promise<T>): Promise<T> {
@@ -948,6 +1048,8 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         record.instanceId,
         this,
         this.adapters,
+        undefined,
+        this.serviceViews,
       );
 
       this.lifecycle.transition(name, PluginState.REGISTERING);
@@ -1015,16 +1117,17 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
     pluginName: string,
     cascade: ReadonlySet<string>,
     shutdown: boolean,
-  ): Promise<void> {
+  ): Promise<readonly unknown[]> {
     const record = this.registry.get(pluginName);
     if (record.state === PluginState.DISABLED || record.state === PluginState.DISPOSED) {
-      return;
+      return [];
     }
     if (record.state !== PluginState.READY && record.state !== PluginState.DRAINING) {
       throw new InvalidPluginStateError(pluginName, record.state, PluginState.DISABLING);
     }
     this.assertNoExternalDependents(record, cascade);
 
+    const childErrors: unknown[] = [];
     for (const child of this.registry.list().filter((candidate) => candidate.parent === pluginName)) {
       if (child.state === PluginState.FAILED) {
         continue;
@@ -1034,7 +1137,16 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         this.lifecycle.transition(child.metadata.name, PluginState.DISABLED);
         continue;
       }
-      await this.disableInternal(child.metadata.name, cascade, shutdown);
+      try {
+        childErrors.push(...await this.disableInternal(child.metadata.name, cascade, shutdown));
+      } catch (error) {
+        childErrors.push(error);
+        this.logger.error('Cascade child disable failed', {
+          parent: pluginName,
+          child: child.metadata.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     if (record.state === PluginState.READY) {
@@ -1064,7 +1176,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
           }));
         await this.cleanupActivation(record, false, timeoutMs);
         this.lifecycle.transition(pluginName, PluginState.DISABLED);
-        return;
+        return childErrors;
       }
       await record.instance.onDisable?.();
       await this.cleanupActivation(record, false);
@@ -1073,6 +1185,7 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
       await this.fail(record, error);
       throw new PluginInitializationError(pluginName, error);
     }
+    return childErrors;
   }
 
   private async unloadInternal(
@@ -1163,6 +1276,25 @@ export class DefaultPluginManager implements PluginManager, PluginContextHost {
         this.lifecycle.transition(child.metadata.name, PluginState.DISABLED);
       }
       this.disableDiscoveredDescendants(child.metadata.name);
+    }
+  }
+
+  /** `metadata.children` is a declared parent-child constraint, not decorative metadata. */
+  private assertDeclaredChildren(plugins: readonly PluginDefinition[]): void {
+    const incoming = new Map(plugins.map((plugin) => [plugin.metadata.name, plugin]));
+    for (const plugin of plugins) {
+      if (plugin.metadata.children.length === 0) continue;
+      for (const childName of plugin.metadata.children) {
+        const childPlugin = incoming.get(childName);
+        const existing = this.registry.has(childName) ? this.registry.get(childName) : undefined;
+        const effectiveParent = childPlugin?.parent ?? existing?.parent;
+        if (effectiveParent !== plugin.metadata.name) {
+          throw new DependencyResolutionError(
+            `Declared child ${childName} is not parented to ${plugin.metadata.name}`,
+            { parent: plugin.metadata.name, child: childName },
+          );
+        }
+      }
     }
   }
 

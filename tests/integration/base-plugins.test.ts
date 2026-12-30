@@ -47,7 +47,7 @@ describe('Official base plugins', () => {
         },
       },
       {
-        permissions: ['event.publish', 'event.subscribe'],
+        permissions: ['event.publish', 'event.subscribe', 'config.read'],
         dependencies: {
           base: '^0.1.0',
           config: '^0.1.0',

@@ -125,10 +125,12 @@ export class DefaultEventBus implements EventBus {
   }
 
   public listenerCount(event?: string): number {
+    const countActive = (subscriptions: Set<Subscription> | undefined): number =>
+      subscriptions === undefined ? 0 : [...subscriptions].filter((subscription) => subscription.active).length;
     if (event !== undefined) {
-      return this.subscriptions.get(event)?.size ?? 0;
+      return countActive(this.subscriptions.get(event));
     }
-    return [...this.subscriptions.values()].reduce((count, subscriptions) => count + subscriptions.size, 0);
+    return [...this.subscriptions.values()].reduce((count, subscriptions) => count + countActive(subscriptions), 0);
   }
 
   private remove(event: string, subscription: Subscription): void {

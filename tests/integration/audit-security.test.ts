@@ -79,6 +79,7 @@ describe('Self-audit security boundaries', () => {
     const token = '{{SECRET_xjehv5ws}}';
     const kernel = createCoreKernel({
       logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
       packageStoreDirectory: join(root, 'store'),
       config: { manager: { token } },
     });

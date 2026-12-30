@@ -47,13 +47,17 @@ export class ConfigService {
       current = current[segment] as Record<string, unknown>;
     }
     current[segments.at(-1)!] = structuredClone(value);
-    await this.notify({ path, value, previous });
+    await this.notify({
+      path,
+      value: this.redactAtPath(path, structuredClone(value)),
+      previous: this.redactAtPath(path, previous),
+    });
   }
 
   public async update(values: Readonly<Record<string, unknown>>): Promise<void> {
-    const previous = this.snapshot(false);
+    const previous = this.snapshot();
     this.values = this.merge(this.values, values);
-    await this.notify({ path: '', value: this.snapshot(false), previous });
+    await this.notify({ path: '', value: this.snapshot(), previous });
   }
 
   public onChange(listener: ConfigListener): Unsubscribe {
@@ -61,9 +65,9 @@ export class ConfigService {
     return () => this.listeners.delete(listener);
   }
 
-  public snapshot(redact = true): Record<string, unknown> {
-    const snapshot = structuredClone(this.values);
-    return redact ? this.redact(snapshot) : snapshot;
+  /** Always redacts sensitive keys; raw host configuration is bound directly to plugin context.config. */
+  public snapshot(): Record<string, unknown> {
+    return this.redact(structuredClone(this.values));
   }
 
   private async notify(change: ConfigChange): Promise<void> {
@@ -118,6 +122,11 @@ export class ConfigService {
     );
   }
 
+  private redactAtPath(path: string, value: unknown): unknown {
+    const leaf = path.split('.').at(-1) ?? '';
+    return SECRET_KEY.test(leaf) ? '[redacted]' : this.redactValue(value);
+  }
+
   private redactValue(value: unknown): unknown {
     if (Array.isArray(value)) return value.map((item) => this.redactValue(item));
     return this.isRecord(value) ? this.redact(value) : value;
@@ -125,19 +134,15 @@ export class ConfigService {
 }
 
 export default class ConfigPlugin implements HyperPlugin {
-  private service?: ConfigService;
-
-  public get publicApi(): ConfigService | undefined {
-    return this.service;
-  }
-
   public async register(context: PluginContext): Promise<void> {
     const initial = context.config['values'];
     const values = typeof initial === 'object' && initial !== null && !Array.isArray(initial)
       ? initial as Readonly<Record<string, unknown>>
       : {};
     const service = new ConfigService(values);
-    this.service = service;
-    context.services.provide('config.service', service, { scope: ServiceScope.SINGLETON });
+    context.services.provide('config.service', service, {
+      scope: ServiceScope.SINGLETON,
+      permissions: ['config.read'],
+    });
   }
 }

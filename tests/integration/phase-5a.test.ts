@@ -188,7 +188,11 @@ describe('Phase 5A request draining and protection', () => {
   it('protects Manager from self disable/unload through HTTP', async () => {
     const token = '{{SECRET_7x7m3f5k}}';
     const headers = { authorization: `Bearer ${token}` };
-    kernel = createCoreKernel({ logger: silentLogger, config: { manager: { token } } });
+    kernel = createCoreKernel({
+      logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
+      config: { manager: { token } },
+    });
     adapter = new FastifyAdapter(kernel);
     await kernel.register([
       { metadata: createMetadata('base', { version: '0.1.0', type: 'system' }), instance: new BasePlugin() },
@@ -237,7 +241,11 @@ describe('Phase 5A remove, ESM freshness and runtime state persistence', () => {
   it('removes runtime registration via DELETE and permits clean re-registration', async () => {
     const token = '{{SECRET_eiikxh5h}}';
     const headers = { authorization: `Bearer ${token}` };
-    kernel = createCoreKernel({ logger: silentLogger, config: { manager: { token } } });
+    kernel = createCoreKernel({
+      logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
+      config: { manager: { token } },
+    });
     adapter = new FastifyAdapter(kernel);
     const managerDefinition: PluginDefinition = {
       metadata: createMetadata('manager', {

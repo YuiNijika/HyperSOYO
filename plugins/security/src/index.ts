@@ -50,6 +50,9 @@ interface RateEntry {
   expiresAt: number;
 }
 
+/** Security hooks use the reserved kernel phase and cannot be preempted or overwritten. */
+const SECURITY_PHASE = { phase: 'security' } as const;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -162,14 +165,17 @@ export default class SecurityPlugin implements HyperPlugin {
 
       if (options.rateLimit.enabled) {
         const now = Date.now();
-        if (this.rates.size >= 10_000) {
+        const current = this.rates.get(request.ip);
+        const needsNewEntry = current === undefined || current.expiresAt <= now;
+        if (needsNewEntry && this.rates.size >= 10_000) {
           for (const [key, entry] of this.rates) {
             if (entry.expiresAt <= now) this.rates.delete(key);
           }
-          if (this.rates.size >= 10_000) this.rates.clear();
+          if (this.rates.size >= 10_000) {
+            return errorResponse(429, 'RATE_LIMITED', { 'retry-after': '1' });
+          }
         }
-        const current = this.rates.get(request.ip);
-        const entry = current === undefined || current.expiresAt <= now
+        const entry = needsNewEntry
           ? { count: 0, expiresAt: now + options.rateLimit.windowMs }
           : current;
         entry.count += 1;
@@ -180,7 +186,7 @@ export default class SecurityPlugin implements HyperPlugin {
         }
       }
       return undefined;
-    });
+    }, SECURITY_PHASE);
 
     context.http.onSend((request, response) => {
       if (options.cors.enabled) {
@@ -209,7 +215,7 @@ export default class SecurityPlugin implements HyperPlugin {
           response.setHeader('strict-transport-security', 'max-age=31536000');
         }
       }
-    });
+    }, SECURITY_PHASE);
   }
 
   public async onDisable(): Promise<void> {

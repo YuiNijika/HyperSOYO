@@ -38,6 +38,7 @@ function newKernel(store: string, withManager = false): { kernel: CoreKernel; ad
   const token = '{{SECRET_2fbrdmwt}}';
   const kernel = createCoreKernel({
     logger: silentLogger,
+    capabilityGrants: { manager: ['system.manage'] },
     packageStoreDirectory: store,
     config: { manager: { token } },
   });

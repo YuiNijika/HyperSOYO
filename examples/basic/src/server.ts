@@ -31,6 +31,7 @@ async function main(): Promise<void> {
   const statePath = process.env['RUNTIME_STATE_PATH'];
   const kernel = createCoreKernel({
     logger,
+    capabilityGrants: { manager: ['system.manage'], security: ['http.security'] },
     ...(statePath !== undefined ? { runtimeStatePath: statePath } : {}),
     config: {
       manager: { token: managerToken() },

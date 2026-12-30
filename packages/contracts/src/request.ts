@@ -3,6 +3,13 @@ import type { ServiceResolver } from './services.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS' | 'HEAD';
 
+/** Parses an RFC 6750 Bearer token with a case-insensitive scheme. */
+export function parseBearerToken(authorization: unknown): string | undefined {
+  if (typeof authorization !== 'string') return undefined;
+  const match = /^Bearer ([^\s]+)$/i.exec(authorization);
+  return match?.[1];
+}
+
 export interface RequestPrincipal {
   readonly subject: string;
   readonly roles?: readonly string[];

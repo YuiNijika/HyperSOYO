@@ -41,13 +41,25 @@ function normalizeResult<Row extends object>(payload: unknown): SqlResult<Row> {
   return { rows: [], rowCount: 0 };
 }
 
+/** @internal Exported for driver tests; executes parameterized SQL via prepared statements. */
+export async function executeMySqlQuery<Row extends object>(
+  target: Pick<Pool | PoolConnection, 'query' | 'execute'>,
+  sql: string,
+  params: DatabaseParameters = [],
+): Promise<SqlResult<Row>> {
+  const values = [...params] as Parameters<Pool['execute']>[1];
+  const [payload] = (params.length > 0
+    ? await target.execute(sql, values)
+    : await target.query(sql)) as [unknown, unknown];
+  return normalizeResult<Row>(payload);
+}
+
 async function execute<Row extends object>(
   target: Pool | PoolConnection,
   sql: string,
   params: DatabaseParameters = [],
 ): Promise<SqlResult<Row>> {
-  const [payload] = await target.query(sql, [...params]) as [unknown, unknown];
-  return normalizeResult<Row>(payload);
+  return executeMySqlQuery<Row>(target, sql, params);
 }
 
 function toRecord(row: Record<string, unknown>): MigrationRecord {
@@ -152,15 +164,17 @@ class DefaultMySqlConnection implements MySqlDriverConnection {
   }
 }
 
-export async function createMySqlConnection(config: DatabaseConnectionConfig): Promise<MySqlDriverConnection> {
-  const pool = config.uri !== undefined
-    ? createPool({
+/** @internal Exported for driver tests; builds pool options with TLS certificate verification. */
+export function createMySqlPoolOptions(config: DatabaseConnectionConfig): Parameters<typeof createPool>[0] {
+  const ssl = config.ssl === true ? { ssl: { rejectUnauthorized: true } } : {};
+  return (config.uri !== undefined
+    ? {
         uri: config.uri,
         connectionLimit: config.connectionLimit ?? 10,
         connectTimeout: config.connectTimeoutMs ?? 5000,
-        ...(config.ssl === true ? { ssl: {} } : {}),
-      })
-    : createPool({
+        ...ssl,
+      }
+    : {
         host: config.host ?? '127.0.0.1',
         port: config.port ?? 3306,
         ...(config.database !== undefined ? { database: config.database } : {}),
@@ -168,8 +182,12 @@ export async function createMySqlConnection(config: DatabaseConnectionConfig): P
         ...(config.password !== undefined ? { password: config.password } : {}),
         connectionLimit: config.connectionLimit ?? 10,
         connectTimeout: config.connectTimeoutMs ?? 5000,
-        ...(config.ssl === true ? { ssl: {} } : {}),
-      });
+        ...ssl,
+      }) as Parameters<typeof createPool>[0];
+}
+
+export async function createMySqlConnection(config: DatabaseConnectionConfig): Promise<MySqlDriverConnection> {
+  const pool = createPool(createMySqlPoolOptions(config));
   try {
     await pool.query('SELECT 1');
   } catch (error) {

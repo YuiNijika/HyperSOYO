@@ -86,6 +86,7 @@ export class RpcEndpoint {
     private readonly transport: RpcTransport,
     private readonly defaultTimeoutMs = 10_000,
     private readonly onClose?: (error: Error) => void,
+    private readonly onNotifyError?: (error: unknown) => void,
   ) {
     transport.setMessageHandler((message) => { void this.handle(message); });
     transport.setCloseHandler((error) => this.close(error));
@@ -156,7 +157,7 @@ export class RpcEndpoint {
     if (raw.type === 'notify') {
       const handler = this.handlers.get(raw.method);
       if (handler !== undefined) {
-        try { await handler(raw.params); } catch { /* notifications are isolated */ }
+        try { await handler(raw.params); } catch (error) { this.onNotifyError?.(error); }
       }
       return;
     }

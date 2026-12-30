@@ -17,7 +17,7 @@ import {
   PermissionDeniedError,
   PluginContextDisposedError,
 } from '@hypersoyo/contracts';
-import type { DefaultServiceContainer, ContextServiceContainer } from '../container/service-container.js';
+import type { DefaultServiceContainer, ContextServiceContainer, ServiceView } from '../container/service-container.js';
 import { BoundServiceContainer } from '../container/service-container.js';
 import { deepFreeze, immutableMetadata } from './immutable.js';
 
@@ -38,6 +38,7 @@ export interface PluginCapabilityAdapters {
     metadata: PluginMetadata,
     instanceId: string,
     assertActive: () => void,
+    allowSecurityPhase: boolean,
   ) => HttpFeatureRegistry;
   readonly database?: DatabaseService;
 }
@@ -85,6 +86,7 @@ export class PluginContextImpl implements PluginContext {
     private readonly host: PluginContextHost,
     private readonly adapters: PluginCapabilityAdapters,
     serviceContainer?: ContextServiceContainer,
+    serviceViews: Readonly<Record<string, ServiceView>> = {},
   ) {
     this.plugin = immutableMetadata(metadata);
     this.services = serviceContainer ?? new BoundServiceContainer(
@@ -92,6 +94,8 @@ export class PluginContextImpl implements PluginContext {
       this.plugin.name,
       () => this.assertActive(),
       instanceId,
+      this.plugin,
+      serviceViews,
     );
     this.logger = logger.child({ plugin: this.plugin.name });
     this.config = deepFreeze(structuredClone(config));
@@ -198,6 +202,7 @@ export class PluginContextImpl implements PluginContext {
         this.plugin,
         this.instanceId,
         () => this.assertActive(),
+        this.plugin.permissions.includes('http.security'),
       );
       this.httpFeatures = registry;
       this.onDispose(() => {

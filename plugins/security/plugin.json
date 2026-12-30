@@ -9,5 +9,5 @@
   "enabled": true,
   "dependencies": {},
   "children": [],
-  "permissions": ["http.register"]
+  "permissions": ["http.register", "http.security"]
 }

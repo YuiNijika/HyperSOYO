@@ -27,6 +27,7 @@ function official(
 beforeEach(async () => {
   kernel = createCoreKernel({
     logger: silentLogger,
+    capabilityGrants: { manager: ['system.manage'] },
     config: { manager: { token: TOKEN } },
   });
   adapter = new FastifyAdapter(kernel);
@@ -187,7 +188,10 @@ describe('SystemManagerPlugin', () => {
 
 describe('System Manager security boundary', () => {
   it('requires a strong token and system.manage for Core Services', async () => {
-    const missingTokenKernel = createCoreKernel({ logger: silentLogger });
+    const missingTokenKernel = createCoreKernel({
+      logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
+    });
     await expect(
       missingTokenKernel.register([
         official('base', new BasePlugin()),

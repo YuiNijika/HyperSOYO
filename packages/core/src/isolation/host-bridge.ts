@@ -12,6 +12,7 @@ import type {
 } from '@hypersoyo/contracts';
 import {
   ServiceAccessError,
+  ServiceNotFoundError,
 } from '@hypersoyo/contracts';
 import type { PluginContextImpl } from '../plugin/plugin-context.js';
 import { FilePluginLoader } from '../plugin/file-plugin-loader.js';
@@ -53,7 +54,17 @@ export interface IsolatedPluginOptions {
   readonly sandbox?: IsolationSandboxOptions;
   /** Per-connection database access granted to the isolated plugin; omitted connections stay unreachable. */
   readonly database?: IsolationDatabaseAccess;
+  /** Explicit host services exposed over the RPC bridge; defaults to none (deny by default). */
+  readonly bridgeServices?: readonly string[];
 }
+
+/** Core management services are never exposed across the isolation RPC boundary. */
+const CORE_BRIDGE_DENYLIST: ReadonlySet<string> = new Set([
+  'plugin.manager',
+  'route.manager',
+  'route.reader',
+  'request.metrics',
+]);
 
 function assertSandboxOptions(
   kind: IsolationKind,
@@ -227,6 +238,10 @@ export class IsolatedPluginBridge implements HyperPlugin {
       const unexpected = !this.stopping;
       this.running = false;
       if (unexpected) hostContext.reportFailure(error);
+    }, (error) => {
+      hostContext.logger.error('Isolated notification failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
     this.rpc = rpc;
     this.running = true;
@@ -278,14 +293,33 @@ export class IsolatedPluginBridge implements HyperPlugin {
       return undefined;
     });
 
+    const bridgeAllowlist = new Set(this.options.bridgeServices ?? []);
+    const assertBridgeAllowed = (serviceName: string): void => {
+      if (CORE_BRIDGE_DENYLIST.has(serviceName) || !bridgeAllowlist.has(serviceName)) {
+        throw new ServiceAccessError(`Isolated plugin bridge cannot access host service: ${serviceName}`, {
+          serviceName,
+        });
+      }
+    };
+    const precheckBridgeService = (serviceName: string): void => {
+      hostContext.assertActive();
+      if (!hostContext.services.hasDefinition(serviceName)) {
+        throw new ServiceNotFoundError(serviceName);
+      }
+      assertBridgeAllowed(serviceName);
+    };
+
     rpc.on('host.bridge.resolve', (params) => {
-      const service = hostContext.services.resolve<unknown>(readServiceName(params));
+      const serviceName = readServiceName(params);
+      precheckBridgeService(serviceName);
+      const service = hostContext.services.resolve<unknown>(serviceName);
       return { methods: collectServiceMethods(service) };
     });
 
     rpc.on('host.bridge.invoke', async (params) => {
       const payload = params as { service?: unknown; method?: unknown; args?: unknown };
       const serviceName = readServiceName(params);
+      precheckBridgeService(serviceName);
       const method = payload.method;
       if (typeof method !== 'string' || method === '' || method === 'then' || method === 'constructor') {
         throw new ServiceAccessError(`Invalid bridge method on service ${serviceName}: ${String(method)}`);
@@ -304,9 +338,15 @@ export class IsolatedPluginBridge implements HyperPlugin {
       return await Reflect.apply(candidate, instance, args as unknown[]);
     });
 
-    rpc.on('host.bridge.has', (params) => hostContext.services.has(readServiceName(params)));
+    rpc.on('host.bridge.has', (params) => {
+      const serviceName = readServiceName(params);
+      if (CORE_BRIDGE_DENYLIST.has(serviceName) || !bridgeAllowlist.has(serviceName)) return false;
+      return hostContext.services.has(serviceName);
+    });
 
-    rpc.on('host.bridge.list', () => hostContext.services.list());
+    rpc.on('host.bridge.list', () => hostContext.services.list().filter((serviceName) =>
+      bridgeAllowlist.has(serviceName) && !CORE_BRIDGE_DENYLIST.has(serviceName),
+    ));
 
     rpc.on('host.database.call', async (params) => {
       const payload = params as {
@@ -412,10 +452,21 @@ export class IsolatedPluginBridge implements HyperPlugin {
     });
 
     rpc.on('host.http.register', (params) => {
-      const { id, kind: handlerKind } = params as { id: string; kind: 'request' | 'send' };
+      const { id, kind: handlerKind, priority, phase } = params as {
+        id: string;
+        kind: 'request' | 'send';
+        priority?: number;
+        phase?: 'security';
+      };
+      const options = {
+        ...(priority !== undefined ? { priority } : {}),
+        ...(phase !== undefined ? { phase } : {}),
+      };
       if (handlerKind === 'request') {
-        hostContext.http.onRequest(async (request: HttpFeatureRequest) =>
-          await rpc.request('worker.http.invoke', { id, request }, timeout) as HttpFeatureResponse | undefined,
+        hostContext.http.onRequest(
+          async (request: HttpFeatureRequest) =>
+            await rpc.request('worker.http.invoke', { id, request }, timeout) as HttpFeatureResponse | undefined,
+          options,
         );
       } else {
         hostContext.http.onSend(async (request, response) => {
@@ -425,7 +476,7 @@ export class IsolatedPluginBridge implements HyperPlugin {
             response: { statusCode: response.statusCode },
           }, timeout) as Record<string, string> | undefined;
           for (const [name, value] of Object.entries(headers ?? {})) response.setHeader(name, value);
-        });
+        }, options);
       }
       return undefined;
     });

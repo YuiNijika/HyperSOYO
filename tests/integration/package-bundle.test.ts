@@ -96,6 +96,7 @@ describe('Package bundle validation and remote upload', () => {
     const managerToken = '{{SECRET_o74zmizc}}';
     const kernel = createCoreKernel({
       logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
       packageStoreDirectory: join(root, 'store'),
       packageTrustedKeys: { release: publicKey },
       requirePackageSignatures: true,

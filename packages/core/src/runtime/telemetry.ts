@@ -21,11 +21,11 @@ interface HistogramEntry {
 }
 
 function labelsKey(labels: Readonly<Record<string, string>>): string {
-  return Object.keys(labels).sort().map((key) => `${key}=${labels[key]}`).join('|');
+  return JSON.stringify(Object.keys(labels).sort().map((key) => [key, labels[key]]));
 }
 
 function escapeLabel(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"');
+  return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/"/g, '\\"');
 }
 
 function formatLabels(labels: Readonly<Record<string, string>>, extra?: Readonly<Record<string, string>>): string {

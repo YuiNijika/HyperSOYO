@@ -125,6 +125,7 @@ describe('HyperSOYO SDK and CLI', () => {
     const token = '{{SECRET_5kymbg2b}}';
     const kernel = createCoreKernel({
       logger: silentLogger,
+      capabilityGrants: { manager: ['system.manage'] },
       packageStoreDirectory: join(root, 'store'),
       config: { manager: { token } },
     });

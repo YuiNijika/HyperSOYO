@@ -18,6 +18,10 @@ import {
 } from '../runtime/http-features.js';
 import { PluginRequestTracker } from '../runtime/request-tracker.js';
 import { DefaultTelemetry } from '../runtime/telemetry.js';
+import { createDefaultLogger } from '../runtime/logger.js';
+import { RedactedLogger } from '../runtime/redacted-logger.js';
+import { RedactedConfigService, type ConfigViewLike } from '../runtime/redacted-config-service.js';
+import type { ServiceView } from '../container/service-container.js';
 import { createIsolatedPluginDefinition, type IsolatedPluginOptions } from '../isolation/host-bridge.js';
 import { PluginPackageManager } from '../plugin/package-manager.js';
 import { resolve } from 'node:path';
@@ -39,6 +43,7 @@ export interface CoreKernelOptions extends PluginManagerOptions {
   readonly packageTrustedKeys?: Readonly<Record<string, string>>;
   readonly requirePackageSignatures?: boolean;
   readonly telemetry?: DefaultTelemetry;
+  readonly capabilityGrants?: Readonly<Record<string, readonly string[]>>;
 }
 
 export class CoreKernel {
@@ -66,10 +71,12 @@ export class CoreKernel {
       packageTrustedKeys,
       requirePackageSignatures,
       telemetry,
+      capabilityGrants,
       ...managerOptions
     } = options;
+    const safeLogger = new RedactedLogger(managerOptions.logger ?? createDefaultLogger());
     this.routes = routeManager ?? new DefaultRouteManager();
-    this.events = eventBus ?? new DefaultEventBus(managerOptions.logger);
+    this.events = eventBus ?? new DefaultEventBus(safeLogger);
     this.metrics = metrics ?? new DefaultRequestMetrics();
     this.http = httpFeatures ?? new DefaultHttpFeatures();
     this.requests = requestTracker ?? new PluginRequestTracker();
@@ -99,11 +106,19 @@ export class CoreKernel {
           new PluginEventBus(this.events, pluginName, metadata.permissions, instanceId)),
       http:
         managerOptions.adapters?.http ??
-        ((pluginName: string, _metadata, instanceId: string, assertActive: () => void) =>
-          new BoundHttpFeatures(this.http, instanceId, assertActive)),
+        ((pluginName: string, _metadata, instanceId: string, assertActive: () => void, allowSecurityPhase: boolean) =>
+          new BoundHttpFeatures(this.http, instanceId, assertActive, true, allowSecurityPhase, pluginName)),
+    };
+    const serviceViews: Readonly<Record<string, ServiceView>> = {
+      'config.service': (service, metadata) =>
+        metadata.permissions.includes('config.secrets')
+          ? service
+          : new RedactedConfigService(service as ConfigViewLike),
     };
     this.plugins = new DefaultPluginManager({
       ...managerOptions,
+      logger: safeLogger,
+      serviceViews: { ...serviceViews, ...managerOptions.serviceViews },
       packageManager: this.packages,
       telemetry: this.telemetry,
       adapters,
@@ -111,6 +126,7 @@ export class CoreKernel {
       eventBus: this.events,
       httpFeatures: this.http,
       routePrefix,
+      ...(capabilityGrants !== undefined ? { capabilityGrants } : {}),
     });
     this.plugins.provideCoreService('plugin.manager', this.plugins, {
       scope: ServiceScope.SINGLETON,

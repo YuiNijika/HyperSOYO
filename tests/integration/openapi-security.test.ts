@@ -47,7 +47,11 @@ function routed(
 }
 
 async function setup(config: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {}): Promise<CoreKernel> {
-  const kernel = createCoreKernel({ logger: silentLogger, config });
+  const kernel = createCoreKernel({
+    logger: silentLogger,
+    capabilityGrants: { security: ['http.security'] },
+    config,
+  });
   adapter = new FastifyAdapter(kernel);
   return kernel;
 }
@@ -165,7 +169,7 @@ describe('Security official plugin and HTTP feature hooks', () => {
     const kernel = await setup({
       security: { cors: { origins: ['https://app.example.com'] } },
     });
-    await kernel.register([official('security', new SecurityPlugin(), ['http.register'])]);
+    await kernel.register([official('security', new SecurityPlugin(), ['http.register', 'http.security'])]);
 
     const preflight = await adapter!.server.inject({
       method: 'OPTIONS',
@@ -213,7 +217,7 @@ describe('Security official plugin and HTTP feature hooks', () => {
       },
     });
     await kernel.register([
-      official('security', new SecurityPlugin(), ['http.register']),
+      official('security', new SecurityPlugin(), ['http.register', 'http.security']),
       routed('ping', [{ method: 'GET', url: '/ping', handler: () => ({ ok: true }) }], {
         permissions: ['route.register'],
       }),
@@ -244,7 +248,7 @@ describe('Security official plugin and HTTP feature hooks', () => {
       security: { cors: { origins: ['*'] } },
     });
     await kernel.register([
-      official('security', new SecurityPlugin(), ['http.register']),
+      official('security', new SecurityPlugin(), ['http.register', 'http.security']),
       routed('ping', [{ method: 'GET', url: '/ping', handler: () => ({ ok: true }) }], {
         permissions: ['route.register'],
       }),

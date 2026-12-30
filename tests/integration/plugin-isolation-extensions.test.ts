@@ -314,7 +314,7 @@ describe('isolated plugin bridges, sandbox and cancellation', () => {
       dependencies: { 'host-provider': '^1.0.0' },
       permissions: ['route.register', 'service.math'],
     });
-    await kernel.loadIsolated(pluginDir, { kind, rpcTimeoutMs: 5000 });
+    await kernel.loadIsolated(pluginDir, { kind, rpcTimeoutMs: 5000, bridgeServices: ['host.math'] });
 
     const response = await adapter.server.inject({ method: 'GET', url: '/api/bridge' });
     expect(response.statusCode).toBe(200);
